@@ -1,0 +1,320 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
+	import { getRepos, isMemoryOnly, type Repos } from '#lib/db/index.js';
+	import { googleAuth, isGoogleError, type AuthStatus } from '#lib/google/index.js';
+	import pkg from '../../../package.json';
+	import {
+		DEFAULT_SETTINGS,
+		LEVELS,
+		NATIVE_LANGUAGE_CODES,
+		NEW_PER_DAY_MAX,
+		NEW_PER_DAY_MIN,
+		RETENTION_MAX,
+		RETENTION_MIN,
+		readSettings,
+		writeSetting,
+		type AppSettings,
+		type Level
+	} from '#lib/settings/index.js';
+
+	const languageNames: Record<string, string> = {
+		en: 'English',
+		pl: 'Polish',
+		de: 'German',
+		fr: 'French'
+	};
+
+	let repos = $state<Repos | null>(null);
+	let settings = $state<AppSettings>({ ...DEFAULT_SETTINGS });
+	let memoryOnly = $state(false);
+	let loaded = $state(false);
+	let saveError = $state('');
+	let saved = $state(false);
+
+	let googleStatus = $state<AuthStatus>(googleAuth.status);
+	let googleMessage = $state('');
+
+	onMount(() => {
+		const unsubscribe = googleAuth.onStatusChange((s) => (googleStatus = s));
+		(async () => {
+			try {
+				repos = await getRepos();
+				settings = await readSettings(repos);
+				memoryOnly = await isMemoryOnly();
+			} catch (e) {
+				saveError = `Could not load settings: ${e instanceof Error ? e.message : String(e)}`;
+			} finally {
+				loaded = true;
+			}
+		})();
+		return unsubscribe;
+	});
+
+	async function save<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
+		if (!repos) return;
+		saveError = '';
+		saved = false;
+		try {
+			settings[key] = await writeSetting(repos, key, value);
+			saved = true;
+		} catch (e) {
+			saveError = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	// Must stay the first thing in the tap handler: Google opens its popup only
+	// from a user gesture, so do not await anything before calling connect().
+	function connectGoogle() {
+		googleMessage = '';
+		googleAuth.connect().then(
+			() => (googleMessage = 'Connected to Google.'),
+			(e) => {
+				googleMessage = isGoogleError(e, 'offline')
+					? 'You seem to be offline. Try again when you are connected.'
+					: 'Google sign-in did not finish. Try again.';
+			}
+		);
+	}
+
+	async function disconnectGoogle() {
+		googleMessage = '';
+		await googleAuth.disconnect();
+		googleMessage = 'Disconnected from Google.';
+	}
+
+	const googleLabel: Record<AuthStatus, string> = {
+		disconnected: 'Not connected',
+		connected: 'Connected',
+		'needs-reconnect': 'Reconnect needed'
+	};
+
+	const percent = (r: number) => `${Math.round(r * 100)}%`;
+</script>
+
+<div class="page">
+	<header>
+		<a class="back" href={resolve('/')}>Today</a>
+		<h1 class="large-title">Settings</h1>
+	</header>
+
+	{#if saveError}
+		<p class="error" role="alert">{saveError}</p>
+	{:else if saved}
+		<p class="secondary saved" role="status">Saved</p>
+	{/if}
+
+	<section aria-labelledby="study-heading">
+		<h2 id="study-heading">Study</h2>
+		<div class="rows">
+			<div class="row">
+				<label for="language">Language</label>
+				<select
+					id="language"
+					disabled={!loaded}
+					value={settings.language}
+					onchange={(e) => save('language', e.currentTarget.value)}
+				>
+					<option value="es-ES">Spanish</option>
+				</select>
+			</div>
+			<div class="row">
+				<label for="native-language">My language</label>
+				<select
+					id="native-language"
+					disabled={!loaded}
+					value={settings.nativeLanguage}
+					onchange={(e) => save('nativeLanguage', e.currentTarget.value)}
+				>
+					{#each NATIVE_LANGUAGE_CODES as code (code)}
+						<option value={code}>{languageNames[code]}</option>
+					{/each}
+				</select>
+			</div>
+			<div class="row">
+				<label for="level">Level</label>
+				<select
+					id="level"
+					disabled={!loaded}
+					value={settings.level}
+					onchange={(e) => save('level', e.currentTarget.value as Level)}
+				>
+					{#each LEVELS as level (level)}
+						<option value={level}>{level}</option>
+					{/each}
+				</select>
+			</div>
+			<div class="row">
+				<label for="new-per-day">New cards per day</label>
+				<input
+					id="new-per-day"
+					type="number"
+					inputmode="numeric"
+					min={NEW_PER_DAY_MIN}
+					max={NEW_PER_DAY_MAX}
+					step="1"
+					disabled={!loaded}
+					value={settings.newPerDay}
+					onchange={(e) => save('newPerDay', e.currentTarget.valueAsNumber)}
+				/>
+			</div>
+			<div class="row stacked">
+				<div class="row-top">
+					<label for="retention">Target retention</label>
+					<span class="value">{percent(settings.retention)}</span>
+				</div>
+				<input
+					id="retention"
+					type="range"
+					min={RETENTION_MIN}
+					max={RETENTION_MAX}
+					step="0.01"
+					disabled={!loaded}
+					value={settings.retention}
+					onchange={(e) => save('retention', e.currentTarget.valueAsNumber)}
+				/>
+			</div>
+		</div>
+	</section>
+
+	<section aria-labelledby="google-heading">
+		<h2 id="google-heading">Google</h2>
+		<div class="rows">
+			<div class="row">
+				<span>Status</span>
+				<span class="value">{googleLabel[googleStatus]}</span>
+			</div>
+			<div class="row">
+				{#if googleStatus === 'connected'}
+					<button type="button" onclick={disconnectGoogle}>Disconnect</button>
+				{:else}
+					<button
+						type="button"
+						class="primary"
+						disabled={!googleAuth.configured}
+						onclick={connectGoogle}
+					>
+						{googleStatus === 'needs-reconnect' ? 'Reconnect' : 'Connect Google'}
+					</button>
+				{/if}
+			</div>
+		</div>
+		{#if !googleAuth.configured}
+			<p class="secondary">Google sign-in is not set up in this build.</p>
+		{/if}
+		{#if googleMessage}
+			<p class="secondary" role="status">{googleMessage}</p>
+		{/if}
+		<p class="secondary">Sync: coming soon.</p>
+	</section>
+
+	<section aria-labelledby="data-heading">
+		<h2 id="data-heading">Data</h2>
+		{#if memoryOnly}
+			<p class="warning" role="alert">
+				This browser is not keeping your data. Changes will be lost when you close the app.
+			</p>
+		{/if}
+		<p class="secondary">Import, export and backup: coming soon.</p>
+	</section>
+
+	<section aria-labelledby="about-heading">
+		<h2 id="about-heading">About</h2>
+		<div class="rows">
+			<div class="row">
+				<span>Version</span>
+				<span class="value">{pkg.version}</span>
+			</div>
+		</div>
+	</section>
+</div>
+
+<style>
+	.page {
+		max-width: 480px;
+		margin: 0 auto;
+		padding: 16px 20px calc(var(--tabbar-height) + 24px + env(safe-area-inset-bottom));
+	}
+	header {
+		margin-bottom: 8px;
+	}
+	.back {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--text-secondary);
+		text-decoration: none;
+	}
+	h2 {
+		font-size: 13px;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.02em;
+		color: var(--text-secondary);
+		margin: 28px 0 8px;
+	}
+	.rows {
+		border-top: 1px solid var(--divider);
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		min-height: 64px;
+		border-bottom: 1px solid var(--divider);
+	}
+	.row.stacked {
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: center;
+		gap: 4px;
+		padding: 8px 0;
+	}
+	.row-top {
+		display: flex;
+		justify-content: space-between;
+	}
+	select,
+	input[type='number'] {
+		font: inherit;
+		min-height: 44px;
+		border: 0;
+		background: transparent;
+		color: var(--text);
+		text-align: right;
+	}
+	input[type='number'] {
+		width: 80px;
+	}
+	input[type='range'] {
+		width: 100%;
+		min-height: 44px;
+		accent-color: var(--primary);
+	}
+	.value,
+	.secondary {
+		color: var(--text-secondary);
+	}
+	.saved {
+		margin: 8px 0 0;
+		text-align: right;
+	}
+	.secondary {
+		margin: 8px 0 0;
+		font-size: 15px;
+	}
+	.warning,
+	.error {
+		margin: 12px 0;
+		padding: 12px;
+		border-radius: 12px;
+		background: var(--soft);
+	}
+	button.primary {
+		min-width: 160px;
+	}
+	button:disabled {
+		opacity: 0.5;
+	}
+</style>
