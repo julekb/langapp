@@ -1,8 +1,9 @@
 /**
  * Review session logic: load today's queue and save grades. No UI code here.
- * Settings read (T9 writes them): `new_cards_per_day` and `target_retention`.
+ * Reads `newPerDay` and `retention` through `#lib/settings`.
  */
 import { createRepos, type Card, type CardState, type SqlRunner } from '#lib/db/index.js';
+import { readSettings } from '#lib/settings/index.js';
 import {
 	buildQueue,
 	createInitialState,
@@ -43,11 +44,8 @@ function toSrs(s: CardState): SrsCardState {
 }
 
 export async function loadConfig(db: SqlRunner): Promise<SessionConfig> {
-	const { settings } = createRepos(db);
-	return {
-		newPerDay: await settings.get<number>('new_cards_per_day'),
-		retention: await settings.get<number>('target_retention')
-	};
+	const { newPerDay, retention } = await readSettings(createRepos(db));
+	return { newPerDay, retention };
 }
 
 /** Today's queue: learning, then review, then new cards up to the daily limit. */

@@ -31,7 +31,7 @@ describe('loadSession', () => {
 
 	it('respects the daily new card limit from settings', async () => {
 		for (let i = 0; i < 5; i++) await addCard(`w${i}`, 1000 + i);
-		await repos.settings.set('new_cards_per_day', 3);
+		await repos.settings.set('newPerDay', 3);
 		expect(await loadSession(db, NOW)).toHaveLength(3);
 	});
 
@@ -76,7 +76,7 @@ describe('gradeItem', () => {
 
 	it('counts toward the daily new limit', async () => {
 		for (let i = 0; i < 3; i++) await addCard(`w${i}`, 1000 + i);
-		await repos.settings.set('new_cards_per_day', 2);
+		await repos.settings.set('newPerDay', 2);
 		const first = await loadSession(db, NOW);
 		for (const item of first) await gradeItem(db, item, 3, NOW, 0);
 		// Both new cards were started today; the third must wait for tomorrow.
