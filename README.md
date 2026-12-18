@@ -41,3 +41,14 @@ Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, tests, build
 - SvelteKit 3: config is in `vite.config.ts`; import app code with `#lib/...` (not `$lib`). Resolve links with `resolve()` from `$app/paths`.
 - Static SPA (`ssr = false`); `build/404.html` is a copy of the shell for GitHub Pages.
 - The service worker (`src/service-worker/`) precaches the build so the app opens offline.
+
+## Local database (`src/lib/db/`)
+
+SQLite (`@sqlite.org/sqlite-wasm`) runs in a Web Worker on the `opfs-sahpool` VFS; if OPFS is unavailable it falls back to memory (`isMemoryOnly()`). Use it only through `src/lib/db/index.ts`:
+
+```ts
+import { getRepos } from '#lib/db/index.js';
+const { cards, cardState, reviewLogs, settings, meta } = await getRepos();
+```
+
+Add schema changes as a new entry at the end of `MIGRATIONS` in `migrations.ts`. Unit tests use `openTestDb()` from `testing.ts` (in-memory, no worker). `/dev/db` is a manual storage check page.

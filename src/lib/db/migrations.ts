@@ -1,0 +1,96 @@
+import type { SqlRunner } from './db';
+
+/**
+ * Numbered migrations. Never edit an applied one: append a new entry.
+ * Index 0 is schema version 1.
+ */
+export const MIGRATIONS: string[] = [
+	`
+CREATE TABLE cards (
+	id TEXT PRIMARY KEY,
+	front TEXT NOT NULL,
+	back TEXT NOT NULL,
+	part_of_speech TEXT NOT NULL DEFAULT '',
+	pronunciation TEXT NOT NULL DEFAULT '',
+	example TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	tags TEXT NOT NULL DEFAULT '[]',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	deleted_at INTEGER
+);
+CREATE INDEX cards_updated_at ON cards(updated_at);
+
+CREATE TABLE card_state (
+	card_id TEXT PRIMARY KEY,
+	due INTEGER NOT NULL,
+	stability REAL NOT NULL,
+	difficulty REAL NOT NULL,
+	elapsed_days INTEGER NOT NULL,
+	scheduled_days INTEGER NOT NULL,
+	learning_steps INTEGER NOT NULL,
+	reps INTEGER NOT NULL,
+	lapses INTEGER NOT NULL,
+	state INTEGER NOT NULL,
+	last_review INTEGER,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX card_state_due ON card_state(due);
+
+CREATE TABLE review_logs (
+	id TEXT PRIMARY KEY,
+	card_id TEXT NOT NULL,
+	rating INTEGER NOT NULL,
+	state INTEGER NOT NULL,
+	due INTEGER NOT NULL,
+	stability REAL NOT NULL,
+	difficulty REAL NOT NULL,
+	elapsed_days INTEGER NOT NULL,
+	last_elapsed_days INTEGER NOT NULL,
+	scheduled_days INTEGER NOT NULL,
+	learning_steps INTEGER NOT NULL,
+	reviewed_at INTEGER NOT NULL,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	device_id TEXT NOT NULL
+);
+CREATE INDEX review_logs_card ON review_logs(card_id, reviewed_at);
+CREATE INDEX review_logs_reviewed_at ON review_logs(reviewed_at);
+
+CREATE TABLE settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+`
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+/**
+ * Bring a database up to SCHEMA_VERSION. `local_meta` is created first so the
+ * current version can be read; it is never synced. Safe to call repeatedly.
+ * Returns the version the database had before.
+ */
+export async function migrate(db: SqlRunner): Promise<number> {
+	await db.run('CREATE TABLE IF NOT EXISTS local_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+	const rows = await db.all<{ value: string }>(
+		"SELECT value FROM local_meta WHERE key = 'schema_version'"
+	);
+	const current = rows.length ? Number(rows[0].value) : 0;
+	const target = MIGRATIONS.length;
+	if (current > target) {
+		throw new Error(
+			`Database schema ${current} is newer than this app supports (${target}). Update the app.`
+		);
+	}
+	for (let v = current; v < target; v++) {
+		await db.transaction(async (tx) => {
+			await tx.exec(MIGRATIONS[v]);
+			await tx.run(
+				"INSERT INTO local_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+				[String(v + 1)]
+			);
+		});
+	}
+	return current;
+}

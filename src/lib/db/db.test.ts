@@ -1,0 +1,346 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from './db';
+import { MIGRATIONS, SCHEMA_VERSION, migrate } from './migrations';
+import { createRepos, type Repos } from './repos';
+import { openTestDb, openTestDbFromBytes } from './testing';
+import type { CardStateInput, ReviewLogInput } from './types';
+
+let db: Db;
+let repos: Repos;
+let clock: number;
+
+beforeEach(async () => {
+	db = await openTestDb();
+	clock = 1_000;
+	repos = createRepos(db, { now: () => clock });
+	await repos.meta.set('device_id', 'dev-1');
+});
+
+const state = (card_id: string, over: Partial<CardStateInput> = {}): CardStateInput => ({
+	card_id,
+	due: 5000,
+	stability: 1.5,
+	difficulty: 5.2,
+	elapsed_days: 0,
+	scheduled_days: 1,
+	learning_steps: 0,
+	reps: 1,
+	lapses: 0,
+	state: 2,
+	last_review: 4000,
+	...over
+});
+
+const log = (card_id: string, over: Partial<ReviewLogInput> = {}): ReviewLogInput => ({
+	card_id,
+	rating: 3,
+	state: 0,
+	due: 1000,
+	stability: 0,
+	difficulty: 0,
+	elapsed_days: 0,
+	last_elapsed_days: 0,
+	scheduled_days: 0,
+	learning_steps: 0,
+	reviewed_at: 2000,
+	duration_ms: 3500,
+	...over
+});
+
+describe('migrations', () => {
+	it('creates the schema and stores schema_version', async () => {
+		expect(await repos.meta.get('schema_version')).toBe(String(SCHEMA_VERSION));
+		const tables = await db.all<{ name: string }>(
+			"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+		);
+		expect(tables.map((t) => t.name)).toEqual(
+			expect.arrayContaining(['cards', 'card_state', 'review_logs', 'settings', 'local_meta'])
+		);
+	});
+
+	it('is idempotent', async () => {
+		await repos.cards.create({ front: 'a', back: 'b' });
+		expect(await migrate(db)).toBe(SCHEMA_VERSION);
+		expect(await repos.cards.count()).toBe(1);
+	});
+
+	it('applies only pending migrations', async () => {
+		const fresh = await openTestDb();
+		await fresh.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
+		await fresh.exec(
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings;'
+		);
+		expect(await migrate(fresh)).toBe(0);
+		expect(await fresh.all('SELECT * FROM cards')).toEqual([]);
+	});
+
+	it('rolls back a failing migration', async () => {
+		const fresh = await openTestDb();
+		MIGRATIONS.push('CREATE TABLE ok_table (x); THIS IS NOT SQL;');
+		try {
+			await expect(migrate(fresh)).rejects.toThrow();
+		} finally {
+			MIGRATIONS.pop();
+		}
+		const rows = await fresh.all("SELECT name FROM sqlite_master WHERE name = 'ok_table'");
+		expect(rows).toEqual([]);
+		expect(await createRepos(fresh).meta.get('schema_version')).toBe(String(SCHEMA_VERSION));
+	});
+
+	it('refuses a newer database', async () => {
+		await repos.meta.set('schema_version', String(SCHEMA_VERSION + 1));
+		await expect(migrate(db)).rejects.toThrow(/newer/);
+	});
+});
+
+describe('cards', () => {
+	it('creates with defaults and gets', async () => {
+		const c = await repos.cards.create({ front: 'hola', back: 'hello' });
+		expect(c).toMatchObject({
+			front: 'hola',
+			tags: [],
+			created_at: 1000,
+			updated_at: 1000,
+			deleted_at: null
+		});
+		expect(await repos.cards.get(c.id)).toEqual(c);
+	});
+
+	it('updates fields and bumps updated_at only', async () => {
+		const c = await repos.cards.create({ front: 'hola', back: 'hello', tags: ['a'] });
+		clock = 2000;
+		const u = await repos.cards.update(c.id, { back: 'hi', example: undefined });
+		expect(u).toMatchObject({
+			front: 'hola',
+			back: 'hi',
+			tags: ['a'],
+			created_at: 1000,
+			updated_at: 2000
+		});
+		expect(await repos.cards.get(c.id)).toEqual(u);
+	});
+
+	it('update returns null for missing or deleted cards', async () => {
+		expect(await repos.cards.update('nope', { back: 'x' })).toBeNull();
+		const c = await repos.cards.create({ front: 'a', back: 'b' });
+		await repos.cards.softDelete(c.id);
+		expect(await repos.cards.update(c.id, { back: 'x' })).toBeNull();
+	});
+
+	it('soft delete hides the card but keeps the row; restore brings it back', async () => {
+		const c = await repos.cards.create({ front: 'a', back: 'b' });
+		clock = 3000;
+		expect(await repos.cards.softDelete(c.id)).toBe(true);
+		expect(await repos.cards.softDelete(c.id)).toBe(false);
+		expect(await repos.cards.get(c.id)).toBeNull();
+		expect(await repos.cards.list()).toEqual([]);
+		const raw = await db.all<{ deleted_at: number; updated_at: number }>(
+			'SELECT deleted_at, updated_at FROM cards WHERE id = ?',
+			[c.id]
+		);
+		expect(raw[0]).toEqual({ deleted_at: 3000, updated_at: 3000 });
+		expect(await repos.cards.restore(c.id)).toBe(true);
+		expect((await repos.cards.get(c.id))?.deleted_at).toBeNull();
+	});
+
+	it('lists newest first and pages', async () => {
+		for (const f of ['one', 'two', 'three']) {
+			clock += 10;
+			await repos.cards.create({ front: f, back: f });
+		}
+		expect((await repos.cards.list()).map((c) => c.front)).toEqual(['three', 'two', 'one']);
+		expect((await repos.cards.list({ limit: 2, offset: 1 })).map((c) => c.front)).toEqual([
+			'two',
+			'one'
+		]);
+	});
+
+	it('searches front, back and example, ignoring case, and treats % and _ literally', async () => {
+		await repos.cards.create({ front: 'Perro', back: 'dog' });
+		await repos.cards.create({ front: 'gato', back: 'cat', example: 'El gato duerme' });
+		await repos.cards.create({ front: '50%', back: 'half' });
+		await repos.cards.create({ front: 'a_b', back: 'under' });
+		const s = async (q: string) =>
+			(await repos.cards.list({ search: q })).map((c) => c.front).sort();
+		expect(await s('perro')).toEqual(['Perro']);
+		expect(await s('CAT')).toEqual(['gato']);
+		expect(await s('duerme')).toEqual(['gato']);
+		expect(await s('%')).toEqual(['50%']);
+		expect(await s('_')).toEqual(['a_b']);
+		expect(await s('  ')).toHaveLength(4);
+	});
+
+	it('filters by tag and combines with search', async () => {
+		await repos.cards.create({ front: 'a', back: 'x', tags: ['class-1', 'food'] });
+		await repos.cards.create({ front: 'b', back: 'x', tags: ['class-2'] });
+		await repos.cards.create({ front: 'c', back: 'y', tags: ['class-1'] });
+		expect((await repos.cards.list({ tag: 'class-1' })).map((c) => c.front).sort()).toEqual([
+			'a',
+			'c'
+		]);
+		expect((await repos.cards.list({ tag: 'class-1', search: 'y' })).map((c) => c.front)).toEqual([
+			'c'
+		]);
+		expect(await repos.cards.list({ tag: 'class' })).toEqual([]);
+		expect(await repos.cards.tags()).toEqual(['class-1', 'class-2', 'food']);
+	});
+
+	it('stores accents and ñ', async () => {
+		const c = await repos.cards.create({ front: 'niño', back: 'boy', example: '¿Cómo estás?' });
+		expect(await repos.cards.get(c.id)).toMatchObject({ front: 'niño', example: '¿Cómo estás?' });
+	});
+});
+
+describe('card state', () => {
+	it('returns null, saves, and replaces', async () => {
+		expect(await repos.cardState.get('c1')).toBeNull();
+		const saved = await repos.cardState.save(state('c1'));
+		expect(saved.updated_at).toBe(1000);
+		expect(await repos.cardState.get('c1')).toEqual(saved);
+		clock = 2000;
+		await repos.cardState.save(state('c1', { reps: 2, last_review: null }));
+		expect(await repos.cardState.get('c1')).toMatchObject({
+			reps: 2,
+			last_review: null,
+			updated_at: 2000
+		});
+		expect(await db.all('SELECT 1 FROM card_state')).toHaveLength(1);
+	});
+
+	it('lists due states of live cards only', async () => {
+		const a = await repos.cards.create({ front: 'a', back: 'a' });
+		const b = await repos.cards.create({ front: 'b', back: 'b' });
+		const c = await repos.cards.create({ front: 'c', back: 'c' });
+		await repos.cardState.save(state(a.id, { due: 100 }));
+		await repos.cardState.save(state(b.id, { due: 9000 }));
+		await repos.cardState.save(state(c.id, { due: 50 }));
+		await repos.cards.softDelete(c.id);
+		expect((await repos.cardState.listDue(500)).map((s) => s.card_id)).toEqual([a.id]);
+		expect(await repos.cardState.listAll()).toHaveLength(2);
+	});
+});
+
+describe('review logs', () => {
+	it('appends with generated id and device id, lists by card oldest first', async () => {
+		await repos.reviewLogs.append(log('c1', { reviewed_at: 3000 }));
+		const first = await repos.reviewLogs.append(log('c1', { reviewed_at: 2000, id: 'fixed' }));
+		await repos.reviewLogs.append(log('c2'));
+		expect(first.id).toBe('fixed');
+		const list = await repos.reviewLogs.listByCard('c1');
+		expect(list.map((l) => l.reviewed_at)).toEqual([2000, 3000]);
+		expect(list.every((l) => l.device_id === 'dev-1')).toBe(true);
+		expect(list[0]).toMatchObject({ rating: 3, duration_ms: 3500 });
+	});
+
+	it('rejects a duplicate id', async () => {
+		await repos.reviewLogs.append(log('c1', { id: 'x' }));
+		await expect(repos.reviewLogs.append(log('c1', { id: 'x' }))).rejects.toThrow();
+	});
+
+	it('lists a time range', async () => {
+		await repos.reviewLogs.append(log('c1', { reviewed_at: 100 }));
+		await repos.reviewLogs.append(log('c1', { reviewed_at: 200 }));
+		await repos.reviewLogs.append(log('c1', { reviewed_at: 300 }));
+		expect((await repos.reviewLogs.listBetween(200, 300)).map((l) => l.reviewed_at)).toEqual([200]);
+	});
+});
+
+describe('settings and meta', () => {
+	it('gets fallback, sets JSON values, overwrites, lists', async () => {
+		expect(await repos.settings.get('newPerDay')).toBeUndefined();
+		expect(await repos.settings.get('newPerDay', 20)).toBe(20);
+		await repos.settings.set('newPerDay', 15);
+		await repos.settings.set('prefs', { a: [1, 2], b: null });
+		clock = 2000;
+		await repos.settings.set('newPerDay', 30);
+		expect(await repos.settings.get('newPerDay')).toBe(30);
+		expect(await repos.settings.get('prefs')).toEqual({ a: [1, 2], b: null });
+		expect(await repos.settings.list()).toEqual([
+			{ key: 'newPerDay', value: 30, updated_at: 2000 },
+			{ key: 'prefs', value: { a: [1, 2], b: null }, updated_at: 1000 }
+		]);
+	});
+
+	it('meta get and set', async () => {
+		expect(await repos.meta.get('missing')).toBeNull();
+		await repos.meta.set('last_sync', '123');
+		await repos.meta.set('last_sync', '456');
+		expect(await repos.meta.get('last_sync')).toBe('456');
+	});
+});
+
+describe('transactions', () => {
+	it('commits together', async () => {
+		await db.transaction(async (tx) => {
+			const r = createRepos(tx, { now: () => clock });
+			const c = await r.cards.create({ front: 'a', back: 'b' }, 'c1');
+			await r.cardState.save(state(c.id));
+			await r.reviewLogs.append(log(c.id));
+		});
+		expect(await repos.cards.count()).toBe(1);
+		expect(await repos.cardState.get('c1')).not.toBeNull();
+		expect(await repos.reviewLogs.listByCard('c1')).toHaveLength(1);
+	});
+
+	it('rolls back on error', async () => {
+		await expect(
+			db.transaction(async (tx) => {
+				await createRepos(tx).cards.create({ front: 'a', back: 'b' });
+				throw new Error('boom');
+			})
+		).rejects.toThrow('boom');
+		expect(await repos.cards.count()).toBe(0);
+	});
+
+	it('does not interleave other calls with an open transaction', async () => {
+		const slow = db.transaction(async (tx) => {
+			await createRepos(tx, { now: () => clock }).cards.create({ front: 'a', back: 'b' });
+			await new Promise((r) => setTimeout(r, 20));
+			throw new Error('abort');
+		});
+		const outside = repos.cards.count(); // queued behind the transaction
+		await expect(slow).rejects.toThrow('abort');
+		expect(await outside).toBe(0);
+	});
+});
+
+describe('export and open from bytes', () => {
+	it('round trips the whole database', async () => {
+		const c = await repos.cards.create({ front: 'niño', back: 'boy', tags: ['t'] });
+		await repos.cardState.save(state(c.id));
+		await repos.reviewLogs.append(log(c.id));
+		await repos.settings.set('level', 'B1');
+
+		const bytes = await db.exportBytes();
+		expect(new TextDecoder().decode(bytes.slice(0, 15))).toBe('SQLite format 3');
+
+		const second = await openTestDbFromBytes(bytes);
+		const r2 = createRepos(second);
+		expect(await r2.cards.get(c.id)).toEqual(c);
+		expect(await r2.cardState.get(c.id)).not.toBeNull();
+		expect(await r2.reviewLogs.listByCard(c.id)).toHaveLength(1);
+		expect(await r2.settings.get('level')).toBe('B1');
+
+		// The copy is independent.
+		await r2.cards.softDelete(c.id);
+		expect(await repos.cards.get(c.id)).not.toBeNull();
+	});
+
+	it('migrates an older file when opened', async () => {
+		const bytes = await db.exportBytes();
+		const old = await openTestDbFromBytes(bytes);
+		await old.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
+		await old.exec(
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings;'
+		);
+		const older = await old.exportBytes();
+		const upgraded = await openTestDbFromBytes(older);
+		expect(await createRepos(upgraded).settings.list()).toEqual([]);
+	});
+
+	it('rejects bytes that are not a database', async () => {
+		await expect(
+			openTestDbFromBytes(new TextEncoder().encode('hello world'.repeat(50)))
+		).rejects.toThrow();
+	});
+});
