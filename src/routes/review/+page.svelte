@@ -11,6 +11,7 @@
 		previewFor,
 		type ReviewItem
 	} from '#lib/review/session.js';
+	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
 	import { readSettings } from '#lib/settings/index.js';
 	import {
@@ -63,6 +64,10 @@
 	const total = $derived(done + queue.length);
 	const finished = $derived(!loading && !error && queue.length === 0 && done > 0);
 	const empty = $derived(!loading && !error && queue.length === 0 && done === 0);
+
+	$effect(() => {
+		if (finished) requestSync();
+	});
 
 	async function start() {
 		try {

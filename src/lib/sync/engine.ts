@@ -1,0 +1,156 @@
+import type { Db, SqlRunner } from '../db/db';
+import type { DriveClient, DriveFileMeta } from '../google/drive';
+import { isGoogleError } from '../google/errors';
+import { restoreBackup } from '../transfer/backup';
+import { countRows, hasChangesSince, mergeInto } from './merge';
+
+export type SyncStatus =
+	| { kind: 'idle' }
+	| { kind: 'syncing' }
+	| { kind: 'synced'; at: number }
+	| { kind: 'offline' }
+	| { kind: 'needs-reconnect' }
+	| { kind: 'error'; message: string };
+
+export const MAX_TRIES = 3;
+
+const META_VERSION = 'sync_drive_version';
+const META_SYNCED_AT = 'sync_last_synced_at';
+/** Local time when the last upload started; later writes still need uploading. */
+const META_MARKER = 'sync_upload_marker';
+
+export interface SyncMeta {
+	get(key: string): Promise<string | null>;
+	set(key: string, value: string): Promise<void>;
+}
+
+export interface SyncEngineOptions {
+	db: SqlRunner;
+	meta: SyncMeta;
+	drive: Pick<DriveClient, 'find' | 'getMetadata' | 'download' | 'create' | 'update'>;
+	/** Whole local database as a SQLite file. */
+	exportBytes: () => Promise<Uint8Array>;
+	/** Open a second database from file bytes; the engine closes it. */
+	openFromBytes: (bytes: Uint8Array) => Promise<Db>;
+	/** False when the user has not connected Google: sync is skipped quietly. */
+	isConnected: () => boolean;
+	now?: () => number;
+}
+
+export type SyncResult = 'synced' | 'skipped' | 'failed';
+
+/** Merge-based sync of the local database with one file in Drive. */
+export function createSyncEngine(options: SyncEngineOptions) {
+	const { db, meta, drive, now = Date.now } = options;
+	let status: SyncStatus = { kind: 'idle' };
+	const listeners = new Set<(s: SyncStatus) => void>();
+	let running: Promise<SyncResult> | null = null;
+
+	function setStatus(next: SyncStatus) {
+		status = next;
+		for (const l of listeners) l(next);
+	}
+
+	/** One attempt. Returns false when Drive changed under us and we should start over. */
+	async function attempt(): Promise<boolean> {
+		const startedAt = now();
+		const remote: DriveFileMeta | null = await drive.find();
+		const seen = await meta.get(META_VERSION);
+
+		if (!remote) {
+			const created = await drive.create(await options.exportBytes());
+			await finish(created, startedAt);
+			return true;
+		}
+
+		let dirty: boolean;
+		if (remote.version !== seen) {
+			const bytes = await drive.download(remote.id);
+			if ((await countRows(db)) === 0) {
+				// New device: take the remote file as it is.
+				await restoreBackup(db, bytes, options.openFromBytes);
+				dirty = false;
+			} else {
+				const other = await options.openFromBytes(bytes);
+				try {
+					await mergeInto(db, other);
+					// Merge the other way into the throwaway copy: any change there means
+					// the remote file is missing something we have.
+					dirty = (await mergeInto(other, db)).changed > 0;
+				} finally {
+					await other.close();
+				}
+			}
+		} else {
+			const marker = Number((await meta.get(META_MARKER)) ?? 0);
+			dirty = await hasChangesSince(db, marker);
+		}
+
+		if (!dirty) {
+			await meta.set(META_SYNCED_AT, String(startedAt));
+			return true;
+		}
+
+		// Someone may have uploaded while we merged.
+		const latest = await drive.getMetadata(remote.id);
+		if (latest.version !== remote.version) return false;
+
+		const uploaded = await drive.update(remote.id, await options.exportBytes());
+		await finish(uploaded, startedAt);
+		return true;
+	}
+
+	async function finish(uploaded: DriveFileMeta, startedAt: number) {
+		await meta.set(META_VERSION, uploaded.version);
+		await meta.set(META_MARKER, String(startedAt));
+		await meta.set(META_SYNCED_AT, String(startedAt));
+	}
+
+	async function run(): Promise<SyncResult> {
+		if (!options.isConnected()) return 'skipped';
+		setStatus({ kind: 'syncing' });
+		try {
+			for (let i = 0; i < MAX_TRIES; i++) {
+				if (await attempt()) {
+					setStatus({ kind: 'synced', at: Number(await meta.get(META_SYNCED_AT)) });
+					return 'synced';
+				}
+			}
+			setStatus({ kind: 'error', message: 'Drive kept changing during sync. Try again.' });
+			return 'failed';
+		} catch (e) {
+			if (isGoogleError(e, 'offline')) setStatus({ kind: 'offline' });
+			else if (isGoogleError(e, 'auth-needed')) setStatus({ kind: 'needs-reconnect' });
+			else if (isGoogleError(e, 'rate-limited'))
+				setStatus({ kind: 'error', message: 'Google Drive is busy. Try again later.' });
+			else setStatus({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
+			return 'failed';
+		}
+	}
+
+	return {
+		get status() {
+			return status;
+		},
+		/** Svelte-store compatible: calls `fn` now and on each change. */
+		subscribe(fn: (s: SyncStatus) => void) {
+			fn(status);
+			listeners.add(fn);
+			return () => {
+				listeners.delete(fn);
+			};
+		},
+		/** Show the time of the last sync before the first sync of this session. */
+		async loadLastSynced() {
+			const at = Number(await meta.get(META_SYNCED_AT));
+			if (at && status.kind === 'idle') setStatus({ kind: 'synced', at });
+		},
+		/** Sync now. Calls made while a sync runs share it. Never throws. */
+		sync(): Promise<SyncResult> {
+			running ??= run().finally(() => (running = null));
+			return running;
+		}
+	};
+}
+
+export type SyncEngine = ReturnType<typeof createSyncEngine>;

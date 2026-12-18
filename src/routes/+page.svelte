@@ -3,6 +3,7 @@
 	import { createRepos, openMainDb } from '#lib/db/index.js';
 	import { loadSession } from '#lib/review/session.js';
 	import { readSettings, type AppSettings } from '#lib/settings/index.js';
+	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
 	import { formatToday, languageLabel, summarizeQueue } from '#lib/today/summary.js';
 
 	let loading = $state(true);
@@ -10,6 +11,24 @@
 	let settings = $state<AppSettings | null>(null);
 	let queueCount = $state(0);
 	let now = $state(Date.now());
+	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
+
+	function syncText(s: SyncStatus): string {
+		switch (s.kind) {
+			case 'syncing':
+				return 'Syncing';
+			case 'synced':
+				return `Synced ${new Date(s.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+			case 'offline':
+				return 'Offline';
+			case 'needs-reconnect':
+				return 'Reconnect Google in Settings';
+			case 'error':
+				return 'Sync failed';
+			default:
+				return '';
+		}
+	}
 
 	const summary = $derived(summarizeQueue(queueCount));
 	const today = $derived(formatToday(now));
@@ -29,6 +48,17 @@
 
 	$effect(() => {
 		load();
+		let unsubscribe: (() => void) | undefined;
+		let last = '';
+		getSyncEngine().then((e) => {
+			unsubscribe = e.subscribe((s) => {
+				syncStatus = s;
+				// A finished sync may have brought new cards or reviews.
+				if (s.kind === 'synced' && last === 'syncing') load();
+				last = s.kind;
+			});
+		});
+		return () => unsubscribe?.();
 	});
 </script>
 
@@ -113,8 +143,11 @@
 			<a class="continue" href={resolve('/review')}>Continue</a>
 		{/if}
 
-		<!-- Slot for the sync status line (T11). -->
-		<div class="sync-slot" data-slot="sync"></div>
+		<div class="sync-slot" data-slot="sync">
+			{#if syncText(syncStatus)}
+				<p class="sync-line" role="status" data-testid="sync-status">{syncText(syncStatus)}</p>
+			{/if}
+		</div>
 	{/if}
 </div>
 
@@ -215,5 +248,11 @@
 	}
 	.sync-slot {
 		min-height: 0;
+	}
+	.sync-line {
+		margin: 12px 0 0;
+		font-size: 13px;
+		text-align: center;
+		color: var(--text-secondary);
 	}
 </style>
