@@ -96,10 +96,13 @@ Each task lists its goal, what to build and when it is done. Hand an agent the s
 
 **Goal:** an OAuth client the app can use to reach your Drive. Needs your Google account, so an agent can’t do it.
 
-- Create a Google Cloud project and enable the Google Drive API.
-- OAuth consent screen: External, Testing mode, add your own Google account as a test user. Scope: `https://www.googleapis.com/auth/drive.appdata`.
-- Create an OAuth client of type Web application. Authorized JavaScript origins: `http://localhost:5173` and `https://julekb.github.io`.
-- Put the client ID in julekb/langapp as the `PUBLIC_GOOGLE_CLIENT_ID` Actions variable and in a local `.env`.
+- Create a Google Cloud project. Note its **project number** (Dashboard, Project info).
+- APIs & Services, Library: enable **Google Drive API** and **Google Picker API**.
+- OAuth consent screen: External, Testing mode, add your own Google account as a test user. Scope: `https://www.googleapis.com/auth/drive.file` (the app only sees files it creates or you pick; it is a non-sensitive scope).
+- Credentials, Create credentials, OAuth client ID, type Web application. Authorized JavaScript origins: `http://localhost:5173` and `https://julekb.github.io` (origin only, no `/langapp` path).
+- Credentials, Create credentials, API key. Restrict it: HTTP referrers `https://julekb.github.io/*` and `http://localhost:5173/*`, API restriction: Google Picker API.
+- In julekb/langapp (Settings, Secrets and variables, Actions, Variables) add `PUBLIC_GOOGLE_CLIENT_ID` (client ID), `PUBLIC_GOOGLE_API_KEY` (API key) and `PUBLIC_GOOGLE_APP_ID` (project number). Put the same three in a local `.env`. None are secrets. Re-run the deploy workflow after adding them.
+- In the app: Settings, Connect Google, then Choose folder and pick the Drive folder for your data.
 
 **Done when:** the client ID exists and T10 can sign in with it.
 
@@ -217,10 +220,10 @@ Each task lists its goal, what to build and when it is done. Hand an agent the s
 
 **Goal:** a small, tested layer to authorize and read and write one file in Drive.
 
-- Load the Google Identity Services script; use `initTokenClient` with the `drive.appdata` scope and `PUBLIC_GOOGLE_CLIENT_ID`.
+- Load the Google Identity Services script; use `initTokenClient` with the `drive.file` scope and `PUBLIC_GOOGLE_CLIENT_ID`.
 - First connect shows Google’s consent popup from a button tap. After that, request new tokens silently (`prompt: ''`) when the token is about to expire or a call returns 401; if that fails, show a Reconnect prompt instead of failing silently.
 - Keep the token in memory only. Remember in `local_meta` that the user connected, so the app knows to try silent auth on start.
-- Drive client using `fetch` against REST v3 in the `appDataFolder`: find the file by name (`langapp.sqlite`), download bytes, create, update with multipart upload, and read metadata (`id`, `version`, `modifiedTime`).
+- Drive client using `fetch` against REST v3 in the folder the user picked (Google Picker, folder id kept in `local_meta`): find the file by name (`langapp.sqlite`), download bytes, create, update with multipart upload, and read metadata (`id`, `version`, `modifiedTime`).
 - Wrap errors in clear types: offline, auth needed, rate limited (retry with backoff), not found.
 
 **Done when:** unit tests cover the client with a mocked `fetch`; a manual check with your client ID uploads and downloads a test file.

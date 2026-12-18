@@ -23,6 +23,8 @@
 				return 'Offline';
 			case 'needs-reconnect':
 				return 'Reconnect Google in Settings';
+			case 'no-folder':
+				return 'Choose a Drive folder in Settings';
 			case 'error':
 				return 'Sync failed';
 			default:

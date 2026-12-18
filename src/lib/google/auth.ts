@@ -1,7 +1,8 @@
 import { GoogleError } from './errors';
 import type { GisApi, GisTokenClient, GisTokenResponse } from './gis';
 
-export const DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+/** Only files the app creates or the user picks (Picker). */
+export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 
 /** Refresh this long before the token expires. */
@@ -99,7 +100,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		gis = await loadGis();
 		client = gis.accounts.oauth2.initTokenClient({
 			client_id: clientId,
-			scope: DRIVE_APPDATA_SCOPE,
+			scope: DRIVE_FILE_SCOPE,
 			callback: onToken,
 			error_callback: (err) => {
 				token = null;

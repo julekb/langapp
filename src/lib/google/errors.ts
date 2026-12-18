@@ -1,5 +1,6 @@
 /** Typed errors for Google sign-in and Drive calls. */
-export type GoogleErrorKind = 'offline' | 'auth-needed' | 'rate-limited' | 'not-found' | 'http';
+export type GoogleErrorKind =
+	'offline' | 'auth-needed' | 'rate-limited' | 'not-found' | 'no-folder' | 'http';
 
 export class GoogleError extends Error {
 	readonly kind: GoogleErrorKind;

@@ -10,6 +10,7 @@ export type SyncStatus =
 	| { kind: 'synced'; at: number }
 	| { kind: 'offline' }
 	| { kind: 'needs-reconnect' }
+	| { kind: 'no-folder' }
 	| { kind: 'error'; message: string };
 
 export const MAX_TRIES = 3;
@@ -120,6 +121,7 @@ export function createSyncEngine(options: SyncEngineOptions) {
 			return 'failed';
 		} catch (e) {
 			if (isGoogleError(e, 'offline')) setStatus({ kind: 'offline' });
+			else if (isGoogleError(e, 'no-folder')) setStatus({ kind: 'no-folder' });
 			else if (isGoogleError(e, 'auth-needed')) setStatus({ kind: 'needs-reconnect' });
 			else if (isGoogleError(e, 'rate-limited'))
 				setStatus({ kind: 'error', message: 'Google Drive is busy. Try again later.' });

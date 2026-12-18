@@ -5,7 +5,7 @@ import { isGoogleError } from './errors';
 const json = (body: unknown, status = 200, headers: HeadersInit = {}) =>
 	new Response(JSON.stringify(body), { status, headers });
 
-function setup(responses: (Response | Error)[]) {
+function setup(responses: (Response | Error)[], folderId: string | null = 'folder1') {
 	const calls: { url: string; init: RequestInit }[] = [];
 	const fetchMock = vi.fn(async (url: RequestInfo | URL, init: RequestInit = {}) => {
 		calls.push({ url: String(url), init });
@@ -21,6 +21,7 @@ function setup(responses: (Response | Error)[]) {
 		getToken,
 		refreshToken,
 		sleep,
+		getFolderId: () => folderId,
 		fetch: fetchMock as unknown as typeof fetch
 	});
 	return { client, calls, getToken, refreshToken, sleep };
@@ -29,13 +30,23 @@ function setup(responses: (Response | Error)[]) {
 const meta = { id: 'f1', version: '7', modifiedTime: '2026-12-18T10:00:00.000Z' };
 
 describe('drive client', () => {
-	it('finds the file in appDataFolder by name', async () => {
+	it('finds the file in the chosen folder by name', async () => {
 		const { client, calls } = setup([json({ files: [meta] })]);
 		expect(await client.find()).toEqual(meta);
 		const url = new URL(calls[0].url);
-		expect(url.searchParams.get('spaces')).toBe('appDataFolder');
+		expect(url.searchParams.get('spaces')).toBeNull();
+		expect(url.searchParams.get('q')).toContain("'folder1' in parents");
 		expect(url.searchParams.get('q')).toContain("name = 'langapp.sqlite'");
 		expect((calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer tok1');
+	});
+
+	it('fails with no-folder when none is chosen', async () => {
+		const { client, calls } = setup([], null);
+		await expect(client.find()).rejects.toSatisfy((e) => isGoogleError(e, 'no-folder'));
+		await expect(client.create(new Uint8Array([1]))).rejects.toSatisfy((e) =>
+			isGoogleError(e, 'no-folder')
+		);
+		expect(calls).toHaveLength(0);
 	});
 
 	it('returns null when no file exists', async () => {
@@ -55,7 +66,7 @@ describe('drive client', () => {
 		expect(calls[0].url).toContain('alt=media');
 	});
 
-	it('creates with a multipart upload into appDataFolder', async () => {
+	it('creates with a multipart upload into the chosen folder', async () => {
 		const { client, calls } = setup([json(meta)]);
 		expect(await client.create(new Uint8Array([9, 8]))).toEqual(meta);
 		expect(calls[0].init.method).toBe('POST');
@@ -64,7 +75,7 @@ describe('drive client', () => {
 		expect(headers['Content-Type']).toMatch(/^multipart\/related; boundary=/);
 		const text = await (calls[0].init.body as Blob).text();
 		expect(text).toContain('"name":"langapp.sqlite"');
-		expect(text).toContain('"parents":["appDataFolder"]');
+		expect(text).toContain('"parents":["folder1"]');
 	});
 
 	it('updates with PATCH', async () => {

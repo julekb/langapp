@@ -21,6 +21,8 @@ export interface DriveClientOptions {
 	/** Retries after the first attempt when rate limited. */
 	maxRetries?: number;
 	fileName?: string;
+	/** The Drive folder the user picked, or null when none is chosen yet. */
+	getFolderId: () => string | null | Promise<string | null>;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -69,11 +71,17 @@ export function createDriveClient(options: DriveClientOptions) {
 		}
 	}
 
-	/** Finds the data file in appDataFolder, or null. */
+	async function folder(): Promise<string> {
+		const id = await options.getFolderId();
+		if (!id) throw new GoogleError('no-folder', 'No Drive folder chosen');
+		return id;
+	}
+
+	/** Finds the data file in the chosen folder, or null. */
 	async function find(): Promise<DriveFileMeta | null> {
+		const parent = await folder();
 		const params = new URLSearchParams({
-			spaces: 'appDataFolder',
-			q: `name = '${fileName}' and trashed = false`,
+			q: `name = '${fileName}' and '${parent}' in parents and trashed = false`,
 			fields: `files(${FIELDS})`,
 			pageSize: '1'
 		});
@@ -93,9 +101,10 @@ export function createDriveClient(options: DriveClientOptions) {
 	}
 
 	async function create(bytes: Uint8Array): Promise<DriveFileMeta> {
+		const parent = await folder();
 		const res = await send(`${UPLOAD}/files?uploadType=multipart&fields=${FIELDS}`, {
 			method: 'POST',
-			...multipart({ name: fileName, parents: ['appDataFolder'] }, bytes)
+			...multipart({ name: fileName, parents: [parent] }, bytes)
 		});
 		return (await res.json()) as DriveFileMeta;
 	}
