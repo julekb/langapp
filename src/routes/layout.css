@@ -1,0 +1,60 @@
+:root {
+	--text: #111111;
+	--text-secondary: #6e6e73;
+	--divider: #e5e5ea;
+	--soft: #f2f2f7;
+	--primary: #111111;
+	--primary-text: #ffffff;
+	--bg: #ffffff;
+	--chevron: #c7c7cc;
+	--tabbar-height: 56px;
+	font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	-webkit-text-size-adjust: 100%;
+}
+
+a {
+	color: inherit;
+}
+
+button {
+	font: inherit;
+	min-height: 44px;
+	border-radius: 12px;
+	border: 0;
+	background: var(--soft);
+	color: var(--text);
+	cursor: pointer;
+}
+
+button.primary {
+	background: var(--primary);
+	color: var(--primary-text);
+	min-height: 50px;
+}
+
+h1.large-title {
+	font-size: 34px;
+	font-weight: 700;
+	margin: 0 0 8px;
+}
+
+.page {
+	max-width: 480px;
+	margin: 0 auto;
+	padding: 24px 20px calc(var(--tabbar-height) + 24px + env(safe-area-inset-bottom));
+}
+
+.secondary {
+	color: var(--text-secondary);
+}
