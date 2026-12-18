@@ -17,8 +17,8 @@ export interface ConnectedFlagStore {
 }
 
 export interface GoogleAuthOptions {
-	/** `PUBLIC_GOOGLE_CLIENT_ID`. Empty or missing means "not configured". */
-	clientId?: string;
+	/** The OAuth client ID (pasted in Settings). Empty or missing means "not configured". */
+	clientId?: string | (() => string);
 	flag: ConnectedFlagStore;
 	/** Resolves to the `google` global once the GIS script is loaded. */
 	loadGis?: () => Promise<GisApi>;
@@ -52,12 +52,14 @@ export function loadGisScript(): Promise<GisApi> {
  */
 export function createGoogleAuth(options: GoogleAuthOptions) {
 	const { flag, loadGis = loadGisScript, now = Date.now } = options;
-	const clientId = options.clientId?.trim() ?? '';
+	const readClientId = () =>
+		(typeof options.clientId === 'function' ? options.clientId() : options.clientId)?.trim() ?? '';
 
 	let token: string | null = null;
 	let expiresAt = 0;
 	let status: AuthStatus = 'disconnected';
 	let client: GisTokenClient | null = null;
+	let clientFor = '';
 	let pending: Promise<string> | null = null;
 	let resolvePending: ((t: string) => void) | null = null;
 	let rejectPending: ((e: GoogleError) => void) | null = null;
@@ -94,10 +96,13 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		settle(null, token);
 	}
 
+	/** Loads the Google script and creates the token client. Safe to call early. */
 	async function getClient(): Promise<GisTokenClient> {
-		if (!clientId) throw new GoogleError('auth-needed', 'PUBLIC_GOOGLE_CLIENT_ID is not set');
-		if (client) return client;
+		const clientId = readClientId();
+		if (!clientId) throw new GoogleError('auth-needed', 'Google client ID is not set');
+		if (client && clientFor === clientId) return client;
 		gis = await loadGis();
+		clientFor = clientId;
 		client = gis.accounts.oauth2.initTokenClient({
 			client_id: clientId,
 			scope: DRIVE_FILE_SCOPE,
@@ -119,10 +124,15 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			rejectPending = reject;
 		});
 		const p = pending;
-		getClient().then(
-			(c) => c.requestAccessToken({ prompt }),
-			(e) => settle(e instanceof GoogleError ? e : new GoogleError('offline', String(e)))
-		);
+		if (client && clientFor === readClientId()) {
+			// Ready: open the popup synchronously, inside the tap (iOS blocks it otherwise).
+			client.requestAccessToken({ prompt });
+		} else {
+			getClient().then(
+				(c) => c.requestAccessToken({ prompt }),
+				(e) => settle(e instanceof GoogleError ? e : new GoogleError('offline', String(e)))
+			);
+		}
 		return p;
 	}
 
@@ -131,11 +141,16 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			return status;
 		},
 		get configured() {
-			return clientId !== '';
+			return readClientId() !== '';
 		},
 		onStatusChange(listener: (s: AuthStatus) => void) {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
+		},
+
+		/** Load Google's script ahead of the tap so connect() can open the popup at once. */
+		async prepare(): Promise<void> {
+			if (readClientId()) await getClient().catch(() => {});
 		},
 
 		/** First connect or Reconnect. Call from a button tap: shows Google's popup. */
@@ -145,7 +160,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 
 		/** On app start: if the user connected before, try to get a token without a popup. */
 		async restore(): Promise<AuthStatus> {
-			if (!clientId || !(await flag.get())) return status;
+			if (!readClientId() || !(await flag.get())) return status;
 			try {
 				await request('');
 			} catch {

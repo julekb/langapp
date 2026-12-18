@@ -1,7 +1,8 @@
 <script lang="ts">
 	const dev = import.meta.env.DEV;
-	import { drive, googleAuth } from '#lib/google/index.js';
+	import { drive, googleAuth, googleConfig } from '#lib/google/index.js';
 
+	void googleConfig.load();
 	let log = $state<string[]>([]);
 	const say = (m: string) => (log = [...log, m]);
 

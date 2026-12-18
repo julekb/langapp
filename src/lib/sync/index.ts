@@ -1,5 +1,5 @@
 import { getRepos, exportDatabase, openDbFromBytes, openMainDb } from '../db/index';
-import { drive, googleAuth } from '../google/index';
+import { drive, googleAuth, googleConfig } from '../google/index';
 import { createSyncEngine, type SyncEngine } from './engine';
 
 export * from './engine';
@@ -41,7 +41,10 @@ export function startAutoSync(): () => void {
 	};
 	document.addEventListener('visibilitychange', onHidden);
 	window.addEventListener('online', requestSync);
-	void googleAuth.restore().then(requestSync);
+	void googleConfig
+		.load()
+		.then(() => googleAuth.restore())
+		.then(requestSync, requestSync);
 	return () => {
 		document.removeEventListener('visibilitychange', onHidden);
 		window.removeEventListener('online', requestSync);

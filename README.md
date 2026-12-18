@@ -27,30 +27,28 @@ npm run dev        # http://localhost:5173
 
 Copy `.env.example` to `.env` for local use.
 
-| Variable                  | Where              | Purpose                                                                                                                              |
-| ------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `BASE_PATH`               | CI sets `/langapp` | URL base path. Leave empty locally. To try the Pages build: `BASE_PATH=/langapp npm run build && BASE_PATH=/langapp npm run preview` |
-| `PUBLIC_GOOGLE_CLIENT_ID` | Actions variable   | Google OAuth client ID. Not a secret.                                                                                                |
-| `PUBLIC_GOOGLE_API_KEY`   | Actions variable   | Google API key for the folder picker, restricted to the app origin. Not a secret.                                                    |
-| `PUBLIC_GOOGLE_APP_ID`    | Actions variable   | Google Cloud project number, used by the folder picker.                                                                              |
+| Variable    | Where              | Purpose                                                                                                                              |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `BASE_PATH` | CI sets `/langapp` | URL base path. Leave empty locally. To try the Pages build: `BASE_PATH=/langapp npm run build && BASE_PATH=/langapp npm run preview` |
 
 ## Google sign-in (T10)
 
-Code is in `src/lib/google/`: `googleAuth` (token model, in-memory token, silent refresh) and `drive` (find, download, create, update the `langapp.sqlite` file in the Drive app data folder). Without `PUBLIC_GOOGLE_CLIENT_ID` the app still builds; connecting just fails with an "auth-needed" error.
+Code is in `src/lib/google/`: `googleAuth` (token model, in-memory token, silent refresh) and `drive` (find, download, create, update the `langapp.sqlite` file in the Drive folder you pick). Without a client ID pasted in Settings, Connect Google asks you to paste one.
 
 To check it by hand, put the client ID in `.env`, run `npm run dev`, open http://localhost:5173/dev/google (dev only), tap Connect, then Upload and download test file.
 
 ## Google setup
 
-Sync stores `langapp.sqlite` in a Drive folder you choose. The app uses the `drive.file` scope, so it only sees files it creates and the folder you pick.
+Sync stores `langapp.sqlite` in a Drive folder you choose. The app uses the `drive.file` scope, so it only sees files it creates and the folder you pick. Nothing Google-related is set in the build: you paste the client ID and API key into the app, and they stay on that device.
 
-1. In Google Cloud, create a project and note its project number.
+1. In Google Cloud, create a project.
 2. Enable the **Google Drive API** and the **Google Picker API**.
 3. OAuth consent screen: External, Testing, add your Google account as a test user, scope `drive.file`.
-4. Create an OAuth client (Web application) with authorized JavaScript origins `https://julekb.github.io` and `http://localhost:5173`.
+4. Create an OAuth client (Web application) with authorized JavaScript origins `https://julekb.github.io` and `http://localhost:5173`. Copy the client ID.
 5. Create an API key restricted to the Picker API and the referrers `https://julekb.github.io/*` and `http://localhost:5173/*`.
-6. Set `PUBLIC_GOOGLE_CLIENT_ID`, `PUBLIC_GOOGLE_API_KEY` and `PUBLIC_GOOGLE_APP_ID` as Actions variables (and in `.env` locally), then re-run the deploy.
-7. In the app: Settings, Connect Google, Choose folder. Each device picks the same folder.
+6. In the app: Settings, Google, paste the client ID and API key, Save. Then Connect Google and Choose folder. Repeat the paste on each device; pick the same folder.
+
+Only Google accounts you added as test users can sign in while the consent screen is in Testing.
 
 ## Deploy
 
