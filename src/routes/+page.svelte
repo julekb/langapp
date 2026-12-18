@@ -1,4 +1,258 @@
+<script lang="ts">
+	import { resolve } from '$app/paths';
+	import { createRepos, openMainDb } from '#lib/db/index.js';
+	import { loadSession } from '#lib/review/session.js';
+	import { readSettings, type AppSettings } from '#lib/settings/index.js';
+	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
+	import { formatToday, languageLabel, summarizeQueue } from '#lib/today/summary.js';
+
+	let loading = $state(true);
+	let error = $state('');
+	let settings = $state<AppSettings | null>(null);
+	let queueCount = $state(0);
+	let now = $state(Date.now());
+	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
+
+	function syncText(s: SyncStatus): string {
+		switch (s.kind) {
+			case 'syncing':
+				return 'Syncing';
+			case 'synced':
+				return `Synced ${new Date(s.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+			case 'offline':
+				return 'Offline';
+			case 'needs-reconnect':
+				return 'Reconnect Google in Settings';
+			case 'error':
+				return 'Sync failed';
+			default:
+				return '';
+		}
+	}
+
+	const summary = $derived(summarizeQueue(queueCount));
+	const today = $derived(formatToday(now));
+
+	async function load() {
+		try {
+			const db = await openMainDb();
+			now = Date.now();
+			settings = await readSettings(createRepos(db));
+			queueCount = (await loadSession(db, now)).length;
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			loading = false;
+		}
+	}
+
+	$effect(() => {
+		load();
+		let unsubscribe: (() => void) | undefined;
+		let last = '';
+		getSyncEngine().then((e) => {
+			unsubscribe = e.subscribe((s) => {
+				syncStatus = s;
+				// A finished sync may have brought new cards or reviews.
+				if (s.kind === 'synced' && last === 'syncing') load();
+				last = s.kind;
+			});
+		});
+		return () => unsubscribe?.();
+	});
+</script>
+
 <div class="page">
+	<header class="top">
+		<p class="date secondary">{today}</p>
+		{#if settings}
+			<a class="study" href={resolve('/settings')}>
+				{languageLabel(settings.language, settings.level)}
+				<span class="chev" aria-hidden="true">›</span>
+			</a>
+		{/if}
+	</header>
+
 	<h1 class="large-title">Today</h1>
-	<p class="secondary">Your daily plan will appear here.</p>
+
+	{#if loading}
+		<p class="secondary">Loading…</p>
+	{:else if error}
+		<p role="alert">Could not load today: {error}</p>
+	{:else}
+		<h2 class="section">Your plan</h2>
+		<ul class="rows">
+			<li>
+				<a
+					class="row"
+					href={resolve('/review')}
+					aria-disabled={summary.done ? 'true' : undefined}
+					tabindex={summary.done ? -1 : undefined}
+					data-testid="flashcards-row"
+					data-done={summary.done ? 'true' : 'false'}
+				>
+					<span class="row-icon" aria-hidden="true">
+						<svg
+							viewBox="0 0 24 24"
+							width="24"
+							height="24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.5"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						>
+							<path d="M4 5h16v15H4zM4 10h16" />
+						</svg>
+					</span>
+					<span class="row-text">
+						<span class="row-title">Flashcards</span>
+						<span class="row-sub secondary" data-testid="flashcards-sub">
+							{#if summary.done}
+								<s>Done</s>
+							{:else}
+								{summary.count}
+								{summary.count === 1 ? 'card' : 'cards'} · about {summary.minutes} min
+							{/if}
+						</span>
+					</span>
+					{#if !summary.done}
+						<span class="chev" aria-hidden="true">›</span>
+					{/if}
+				</a>
+			</li>
+			<li>
+				<div class="row disabled" aria-disabled="true" data-testid="writing-row">
+					<span class="row-text">
+						<span class="row-title">Writing</span>
+						<span class="row-sub">Coming soon</span>
+					</span>
+				</div>
+			</li>
+			<li>
+				<div class="row disabled" aria-disabled="true" data-testid="conversation-row">
+					<span class="row-text">
+						<span class="row-title">Conversation</span>
+						<span class="row-sub">Coming soon</span>
+					</span>
+				</div>
+			</li>
+		</ul>
+
+		{#if !summary.done}
+			<a class="continue" href={resolve('/review')}>Continue</a>
+		{/if}
+
+		<div class="sync-slot" data-slot="sync">
+			{#if syncText(syncStatus)}
+				<p class="sync-line" role="status" data-testid="sync-status">{syncText(syncStatus)}</p>
+			{/if}
+		</div>
+	{/if}
 </div>
+
+<style>
+	.top {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin-bottom: 4px;
+	}
+	.date {
+		margin: 0;
+		font-size: 15px;
+	}
+	.study {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		align-self: flex-start;
+		min-height: 44px;
+		color: var(--text-secondary);
+		font-size: 15px;
+		text-decoration: none;
+	}
+	.section {
+		font-size: 13px;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--text-secondary);
+		margin: 28px 0 8px;
+	}
+	.rows {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		border-top: 1px solid var(--divider);
+	}
+	.rows li {
+		border-bottom: 1px solid var(--divider);
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		min-height: 64px;
+		padding: 8px 0;
+		color: var(--text);
+		text-decoration: none;
+	}
+	.row.disabled {
+		color: var(--chevron);
+	}
+	.row.disabled .row-sub {
+		color: var(--chevron);
+	}
+	.row[aria-disabled='true'] {
+		pointer-events: none;
+	}
+	.row-icon {
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		flex: none;
+	}
+	.row-text {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-width: 0;
+	}
+	.row-title {
+		font-size: 17px;
+		font-weight: 600;
+	}
+	.row-sub {
+		font-size: 15px;
+	}
+	.chev {
+		color: var(--chevron);
+		font-size: 22px;
+		line-height: 1;
+	}
+	.continue {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 100%;
+		min-height: 56px;
+		margin-top: 24px;
+		border-radius: 12px;
+		background: var(--primary);
+		color: var(--primary-text);
+		font-size: 17px;
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.sync-slot {
+		min-height: 0;
+	}
+	.sync-line {
+		margin: 12px 0 0;
+		font-size: 13px;
+		text-align: center;
+		color: var(--text-secondary);
+	}
+</style>

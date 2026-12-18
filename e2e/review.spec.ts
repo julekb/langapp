@@ -41,3 +41,50 @@ test('review a seeded deck to the end', async ({ page }) => {
 	await page.getByRole('link', { name: 'Back to Today' }).click();
 	await expect(page).toHaveURL(/\/$/);
 });
+
+test('Listen and Say it appear only with browser support and mark differing words', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		class FakeRecognition {
+			lang = '';
+			onresult: ((e: unknown) => void) | null = null;
+			onerror: ((e: unknown) => void) | null = null;
+			onend: (() => void) | null = null;
+			start() {
+				setTimeout(() => {
+					this.onresult?.({ results: [[{ transcript: 'Palabra uno' }]] });
+					this.onend?.();
+				}, 10);
+			}
+			stop() {}
+		}
+		(window as unknown as Record<string, unknown>).SpeechRecognition = FakeRecognition;
+		(window as unknown as Record<string, unknown>).webkitSpeechRecognition = FakeRecognition;
+	});
+	await page.goto('/dev/review');
+	await page.getByRole('button', { name: 'Seed 3 cards' }).click();
+	await expect(page.getByTestId('summary')).toContainText('"cards":3');
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+
+	await page.getByRole('button', { name: 'Say it' }).click();
+	await expect(page.getByTestId('heard')).toContainText('palabra');
+	// "1" was not heard, so it is marked; "uno" is extra.
+	await expect(page.getByTestId('heard').locator('[data-ok="false"]')).toHaveText('1');
+	// Tapping the speech buttons does not reveal the answer.
+	await expect(page.getByTestId('back')).toHaveCount(0);
+});
+
+test('Say it is hidden when recognition is missing', async ({ page }) => {
+	await page.addInitScript(() => {
+		delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+		delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+	});
+	await page.goto('/dev/review');
+	await page.getByRole('button', { name: 'Seed 3 cards' }).click();
+	await expect(page.getByTestId('summary')).toContainText('"cards":3');
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Say it' })).toHaveCount(0);
+});
