@@ -2,7 +2,15 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { getRepos, isMemoryOnly, type Repos } from '#lib/db/index.js';
-	import { googleAuth, isGoogleError, type AuthStatus } from '#lib/google/index.js';
+	import {
+		getChosenFolder,
+		googleAuth,
+		googlePicker,
+		isGoogleError,
+		setChosenFolder,
+		type AuthStatus,
+		type PickedFolder
+	} from '#lib/google/index.js';
 	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
 	import pkg from '../../../package.json';
 	import {
@@ -36,6 +44,8 @@
 	let googleStatus = $state<AuthStatus>(googleAuth.status);
 	let googleMessage = $state('');
 
+	let folder = $state<PickedFolder | null>(null);
+
 	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
 	let syncUnsubscribe: (() => void) | undefined;
 
@@ -55,6 +65,8 @@
 				return 'Offline';
 			case 'needs-reconnect':
 				return 'Reconnect Google to sync';
+			case 'no-folder':
+				return 'Choose a Drive folder to sync';
 			case 'error':
 				return `Sync failed: ${s.message}`;
 		}
@@ -62,6 +74,10 @@
 
 	onMount(() => {
 		const unsubscribe = googleAuth.onStatusChange((s) => (googleStatus = s));
+		getChosenFolder().then(
+			(f) => (folder = f),
+			() => {}
+		);
 		getSyncEngine().then((e) => (syncUnsubscribe = e.subscribe((s) => (syncStatus = s))));
 		(async () => {
 			try {
@@ -92,10 +108,15 @@
 		}
 	}
 
-	// Must stay the first thing in the tap handler: Google opens its popup only
-	// from a user gesture, so do not await anything before calling connect().
+	// Call connect() straight from the tap, before any await: browsers (iOS Safari
+	// especially) block Google's popup otherwise.
 	function connectGoogle() {
 		googleMessage = '';
+		if (!googleAuth.configured) {
+			googleMessage =
+				'Google sign-in is not set up in this build: the PUBLIC_GOOGLE_CLIENT_ID variable is missing.';
+			return;
+		}
 		googleAuth.connect().then(
 			() => (googleMessage = 'Connected to Google.'),
 			(e) => {
@@ -104,6 +125,31 @@
 					: 'Google sign-in did not finish. Try again.';
 			}
 		);
+	}
+
+	// Same rule: the token is cached after connecting, so this does not await
+	// anything slow before the picker opens.
+	function chooseFolder() {
+		googleMessage = '';
+		if (!googlePicker.configured) {
+			googleMessage =
+				'The folder picker is not set up in this build: PUBLIC_GOOGLE_API_KEY or PUBLIC_GOOGLE_APP_ID is missing.';
+			return;
+		}
+		googlePicker
+			.choose()
+			.then(async (picked) => {
+				if (!picked) return;
+				await setChosenFolder(picked);
+				folder = picked;
+				googleMessage = `Using folder "${picked.name}".`;
+				syncNow();
+			})
+			.catch((e) => {
+				googleMessage = isGoogleError(e, 'offline')
+					? 'You seem to be offline. Try again when you are connected.'
+					: 'Could not open the folder picker. Try again.';
+			});
 	}
 
 	async function disconnectGoogle() {
@@ -217,23 +263,26 @@
 				{#if googleStatus === 'connected'}
 					<button type="button" onclick={disconnectGoogle}>Disconnect</button>
 				{:else}
-					<button
-						type="button"
-						class="primary"
-						disabled={!googleAuth.configured}
-						onclick={connectGoogle}
-					>
+					<button type="button" class="primary" onclick={connectGoogle}>
 						{googleStatus === 'needs-reconnect' ? 'Reconnect' : 'Connect Google'}
 					</button>
 				{/if}
 			</div>
 		</div>
-		{#if !googleAuth.configured}
-			<p class="secondary">Google sign-in is not set up in this build.</p>
-		{/if}
 		{#if googleMessage}
 			<p class="secondary" role="status">{googleMessage}</p>
 		{/if}
+		<div class="rows">
+			<div class="row">
+				<span>Drive folder</span>
+				<span class="value" data-testid="drive-folder">{folder ? folder.name : 'Not chosen'}</span>
+			</div>
+			<div class="row">
+				<button type="button" disabled={googleStatus !== 'connected'} onclick={chooseFolder}>
+					{folder ? 'Change folder' : 'Choose folder'}
+				</button>
+			</div>
+		</div>
 		<div class="rows">
 			<div class="row">
 				<span>Sync</span>
@@ -242,7 +291,7 @@
 			<div class="row">
 				<button
 					type="button"
-					disabled={googleStatus !== 'connected' || syncStatus.kind === 'syncing'}
+					disabled={googleStatus !== 'connected' || !folder || syncStatus.kind === 'syncing'}
 					onclick={syncNow}
 				>
 					Sync now

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGoogleAuth, DRIVE_APPDATA_SCOPE } from './auth';
+import { createGoogleAuth, DRIVE_FILE_SCOPE } from './auth';
 import { isGoogleError } from './errors';
 import type { GisApi, GisTokenClientConfig } from './gis';
 
@@ -49,7 +49,7 @@ describe('google auth', () => {
 	it('connects with consent and the drive.appdata scope', async () => {
 		const t = setup();
 		expect(await t.auth.connect()).toBe('tok');
-		expect(t.getConfig().scope).toBe(DRIVE_APPDATA_SCOPE);
+		expect(t.getConfig().scope).toBe(DRIVE_FILE_SCOPE);
 		expect(t.getConfig().client_id).toBe('cid');
 		expect(t.requests[0].prompt).toBe('consent');
 		expect(t.auth.status).toBe('connected');
