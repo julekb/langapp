@@ -11,6 +11,18 @@
 		previewFor,
 		type ReviewItem
 	} from '#lib/review/session.js';
+	import { createRepos } from '#lib/db/index.js';
+	import { readSettings } from '#lib/settings/index.js';
+	import {
+		compareSpeech,
+		findVoice,
+		listenOnce,
+		recognitionSupported,
+		speak,
+		stopSpeaking,
+		type CompareResult,
+		type Listener
+	} from '#lib/speech/index.js';
 	import { CardStateKind, type IntervalPreview, type Rating } from '#lib/srs/index.js';
 
 	/** A card that was just graded Again/Hard and comes back within this time stays in the session. */
@@ -36,6 +48,17 @@
 	let nextText = $state('');
 	let shownAt = 0;
 
+	// Listen and Say it. Both are hidden when the browser lacks support.
+	let lang = 'es-ES';
+	let voice = $state<SpeechSynthesisVoice | null>(null);
+	let canSay = $state(false);
+	let speaking = $state(false);
+	let listening = $state(false);
+	let heard = $state<{ text: string; result: CompareResult } | null>(null);
+	let speechNote = $state('');
+	let noteShown = false;
+	let listener: Listener | null = null;
+
 	const current = $derived(queue[0] ?? null);
 	const total = $derived(done + queue.length);
 	const finished = $derived(!loading && !error && queue.length === 0 && done > 0);
@@ -48,6 +71,9 @@
 			retention = (await loadConfig(db)).retention;
 			queue = await loadSession(db, Date.now());
 			showCurrent();
+			lang = (await readSettings(createRepos(db))).language;
+			canSay = recognitionSupported();
+			voice = await findVoice(lang);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -55,7 +81,52 @@
 		}
 	}
 
+	function resetSpeech() {
+		stopSpeaking();
+		listener?.stop();
+		listener = null;
+		speaking = false;
+		listening = false;
+		heard = null;
+	}
+
+	function listen() {
+		if (!current || !voice) return;
+		speaking = true;
+		speak(current.card.front, voice, () => (speaking = false));
+	}
+
+	function sayIt() {
+		if (!current || listening) return;
+		const expected = current.card.front;
+		stopSpeaking();
+		speaking = false;
+		heard = null;
+		listening = true;
+		listener = listenOnce({
+			lang,
+			onResult: (text) => (heard = { text, result: compareSpeech(expected, text, lang) }),
+			onError: (code) => {
+				if (code === 'no-speech' || code === 'aborted') return;
+				// Recognition often fails on iPhone Safari; say so once.
+				if (!noteShown) {
+					noteShown = true;
+					speechNote =
+						code === 'not-allowed' || code === 'service-not-allowed'
+							? 'Say it needs microphone and speech recognition access.'
+							: 'Speech recognition is not working in this browser.';
+				}
+			},
+			onEnd: () => {
+				listening = false;
+				listener = null;
+			}
+		});
+		if (!listener) listening = false;
+	}
+
 	function showCurrent() {
+		resetSpeech();
 		revealed = false;
 		shownAt = performance.now();
 		previews = queue[0] ? previewFor(queue[0], Date.now(), retention) : [];
@@ -185,8 +256,42 @@
 					{[current.card.part_of_speech, current.card.pronunciation].filter(Boolean).join(' · ')}
 				</div>
 			{/if}
-			<!-- Slot for T7's Listen and Say it buttons. -->
-			<div class="speech" data-slot="speech"></div>
+			{#if voice || canSay}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div class="speech" onclick={(e) => e.stopPropagation()}>
+					<div class="speech-buttons">
+						{#if voice}
+							<button onclick={listen} disabled={speaking}>
+								{speaking ? 'Playing…' : 'Listen'}
+							</button>
+						{/if}
+						{#if canSay}
+							<button onclick={sayIt} disabled={listening}>
+								{listening ? 'Listening…' : 'Say it'}
+							</button>
+						{/if}
+					</div>
+					{#if heard}
+						<p class="heard" data-testid="heard">
+							Heard:
+							{#each heard.result.expected as m, i (i)}
+								<span class:miss={!m.ok} data-ok={m.ok}>{m.word}</span>
+							{/each}
+							{#each heard.result.extra as w, i (i)}
+								<span class="miss extra">{w}</span>
+							{/each}
+						</p>
+						{#if heard.result.exact}
+							<p class="secondary small">Matches.</p>
+						{:else}
+							<p class="secondary small">Marked words were heard differently: “{heard.text}”.</p>
+						{/if}
+					{/if}
+					{#if speechNote}
+						<p class="secondary small" role="status">{speechNote}</p>
+					{/if}
+				</div>
+			{/if}
 			{#if revealed}
 				<div class="answer">
 					<div class="meaning" data-testid="back">{current.card.back}</div>
@@ -279,7 +384,33 @@
 		font-size: 17px;
 	}
 	.speech {
-		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		margin-top: 12px;
+		cursor: default;
+	}
+	.speech-buttons {
+		display: flex;
+		gap: 8px;
+	}
+	.speech-buttons button {
+		min-height: 44px;
+		padding: 0 20px;
+		border-radius: 12px;
+	}
+	.heard {
+		margin: 0;
+		font-size: 17px;
+	}
+	.miss {
+		color: #c0392b;
+		text-decoration: underline;
+	}
+	.small {
+		font-size: 14px;
+		margin: 0;
 	}
 	.answer {
 		margin-top: 24px;
