@@ -215,7 +215,9 @@
 				This browser is not keeping your data. Changes will be lost when you close the app.
 			</p>
 		{/if}
-		<p class="secondary">Import, export and backup: coming soon.</p>
+		<p class="secondary">
+			<a href={resolve('/settings/data')}>Import, export and restore backups</a>
+		</p>
 	</section>
 
 	<section aria-labelledby="about-heading">
