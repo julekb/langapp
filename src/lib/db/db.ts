@@ -1,0 +1,91 @@
+import type { SqlParams, StorageMode } from './types';
+
+/** What repositories need to run SQL. */
+export interface SqlRunner {
+	all<T = Record<string, unknown>>(sql: string, params?: SqlParams): Promise<T[]>;
+	/** Run one statement; resolves with the number of rows changed. */
+	run(sql: string, params?: SqlParams): Promise<number>;
+	/** Run several statements without parameters (migrations). */
+	exec(sql: string): Promise<void>;
+	/** Run `fn` in one transaction. Rolls back if it throws. */
+	transaction<T>(fn: (tx: SqlRunner) => Promise<T>): Promise<T>;
+}
+
+/** Low-level connection, implemented by the worker client and by tests. */
+export interface Backend {
+	all(sql: string, params: SqlParams): Promise<Record<string, unknown>[]>;
+	run(sql: string, params: SqlParams): Promise<number>;
+	exec(sql: string): Promise<void>;
+	export(): Promise<Uint8Array>;
+	close(): Promise<void>;
+}
+
+/**
+ * One database connection. Calls run one at a time, so a transaction is never
+ * interleaved with other callers.
+ */
+export class Db implements SqlRunner {
+	private tail: Promise<unknown> = Promise.resolve();
+
+	constructor(
+		private backend: Backend,
+		/** 'opfs' keeps data across reloads; 'memory' loses it. */
+		readonly storage: StorageMode,
+		/** Why OPFS was not used, when storage is 'memory' by fallback. */
+		readonly fallbackReason?: string
+	) {}
+
+	/** True when data will not survive closing the tab. */
+	get isMemoryOnly(): boolean {
+		return this.storage === 'memory';
+	}
+
+	private enqueue<T>(job: () => Promise<T>): Promise<T> {
+		const result = this.tail.then(job, job);
+		this.tail = result.catch(() => undefined);
+		return result;
+	}
+
+	all<T = Record<string, unknown>>(sql: string, params: SqlParams = []): Promise<T[]> {
+		return this.enqueue(() => this.backend.all(sql, params)) as Promise<T[]>;
+	}
+
+	run(sql: string, params: SqlParams = []): Promise<number> {
+		return this.enqueue(() => this.backend.run(sql, params));
+	}
+
+	exec(sql: string): Promise<void> {
+		return this.enqueue(() => this.backend.exec(sql));
+	}
+
+	transaction<T>(fn: (tx: SqlRunner) => Promise<T>): Promise<T> {
+		return this.enqueue(async () => {
+			const b = this.backend;
+			const tx: SqlRunner = {
+				all: (sql, params = []) => b.all(sql, params) as Promise<never>,
+				run: (sql, params = []) => b.run(sql, params),
+				exec: (sql) => b.exec(sql),
+				// Already inside a transaction: join it.
+				transaction: (inner) => inner(tx)
+			};
+			await b.exec('BEGIN IMMEDIATE');
+			try {
+				const out = await fn(tx);
+				await b.exec('COMMIT');
+				return out;
+			} catch (e) {
+				await b.exec('ROLLBACK').catch(() => undefined);
+				throw e;
+			}
+		});
+	}
+
+	/** The whole database as a SQLite file. */
+	exportBytes(): Promise<Uint8Array> {
+		return this.enqueue(() => this.backend.export());
+	}
+
+	close(): Promise<void> {
+		return this.enqueue(() => this.backend.close());
+	}
+}
