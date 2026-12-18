@@ -64,7 +64,10 @@
 <div class="page">
 	<div class="head">
 		<h1 class="large-title">Cards</h1>
-		<a class="add" href={resolve('/cards/edit')}>Add card</a>
+		<span class="actions">
+			<a class="add" href={resolve('/import')}>Import</a>
+			<a class="add" href={resolve('/cards/edit')}>Add card</a>
+		</span>
 	</div>
 
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the review screen (T6) is not a typed route yet -->
