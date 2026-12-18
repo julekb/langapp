@@ -32,6 +32,12 @@ Copy `.env.example` to `.env` for local use.
 | `BASE_PATH`               | CI sets `/langapp` | URL base path. Leave empty locally. To try the Pages build: `BASE_PATH=/langapp npm run build && BASE_PATH=/langapp npm run preview` |
 | `PUBLIC_GOOGLE_CLIENT_ID` | Actions variable   | Google OAuth client ID (used from T10). Not a secret.                                                                                |
 
+## Google sign-in (T10)
+
+Code is in `src/lib/google/`: `googleAuth` (token model, in-memory token, silent refresh) and `drive` (find, download, create, update the `langapp.sqlite` file in the Drive app data folder). Without `PUBLIC_GOOGLE_CLIENT_ID` the app still builds; connecting just fails with an "auth-needed" error.
+
+To check it by hand, put the client ID in `.env`, run `npm run dev`, open http://localhost:5173/dev/google (dev only), tap Connect, then Upload and download test file.
+
 ## Deploy
 
 Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, tests, build, deploy to GitHub Pages). One-time: in the repo settings, Pages, set Source to GitHub Actions.

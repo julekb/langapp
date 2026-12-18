@@ -1,0 +1,149 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createGoogleAuth, DRIVE_APPDATA_SCOPE } from './auth';
+import { isGoogleError } from './errors';
+import type { GisApi, GisTokenClientConfig } from './gis';
+
+function setup({ connected = false, clientId = 'cid' } = {}) {
+	let config!: GisTokenClientConfig;
+	const requests: { prompt?: string }[] = [];
+	const revoke = vi.fn();
+	/** What the fake Google does on the next request. */
+	let reply: (c: GisTokenClientConfig) => void = (c) =>
+		c.callback({ access_token: 'tok', expires_in: 3600 });
+	const gis: GisApi = {
+		accounts: {
+			oauth2: {
+				initTokenClient(c) {
+					config = c;
+					return {
+						requestAccessToken(o) {
+							requests.push({ prompt: o?.prompt });
+							queueMicrotask(() => reply(c));
+						}
+					};
+				},
+				revoke
+			}
+		}
+	};
+	let flag = connected;
+	let time = 1_000_000;
+	const auth = createGoogleAuth({
+		clientId,
+		flag: { get: () => flag, set: (v) => void (flag = v) },
+		loadGis: async () => gis,
+		now: () => time
+	});
+	return {
+		auth,
+		requests,
+		revoke,
+		getConfig: () => config,
+		isFlagged: () => flag,
+		advance: (ms: number) => void (time += ms),
+		setReply: (r: typeof reply) => void (reply = r)
+	};
+}
+
+describe('google auth', () => {
+	it('connects with consent and the drive.appdata scope', async () => {
+		const t = setup();
+		expect(await t.auth.connect()).toBe('tok');
+		expect(t.getConfig().scope).toBe(DRIVE_APPDATA_SCOPE);
+		expect(t.getConfig().client_id).toBe('cid');
+		expect(t.requests[0].prompt).toBe('consent');
+		expect(t.auth.status).toBe('connected');
+		expect(t.isFlagged()).toBe(true);
+	});
+
+	it('caches the token and refreshes silently near expiry', async () => {
+		const t = setup();
+		await t.auth.connect();
+		expect(await t.auth.getToken()).toBe('tok');
+		expect(t.requests).toHaveLength(1);
+		t.advance(3600_000 - 30_000); // inside the 60 s margin
+		await t.auth.getToken();
+		expect(t.requests).toHaveLength(2);
+		expect(t.requests[1].prompt).toBe('');
+	});
+
+	it('refreshToken always asks again, silently', async () => {
+		const t = setup();
+		await t.auth.connect();
+		await t.auth.refreshToken();
+		expect(t.requests[1].prompt).toBe('');
+	});
+
+	it('shares one request between concurrent callers', async () => {
+		const t = setup({ connected: true });
+		await Promise.all([t.auth.getToken(), t.auth.getToken()]);
+		expect(t.requests).toHaveLength(1);
+	});
+
+	it('restore() tries silent auth only if the user connected before', async () => {
+		const never = setup();
+		expect(await never.auth.restore()).toBe('disconnected');
+		expect(never.requests).toHaveLength(0);
+
+		const before = setup({ connected: true });
+		expect(await before.auth.restore()).toBe('connected');
+		expect(before.requests[0].prompt).toBe('');
+	});
+
+	it('moves to needs-reconnect when silent auth fails', async () => {
+		const t = setup({ connected: true });
+		t.setReply((c) => c.callback({ error: 'interaction_required' }));
+		expect(await t.auth.restore()).toBe('needs-reconnect');
+		await expect(t.auth.getToken()).rejects.toSatisfy((e) => isGoogleError(e, 'auth-needed'));
+		// still flagged as connected, so Reconnect can be offered
+		expect(t.isFlagged()).toBe(true);
+	});
+
+	it('handles popup errors via error_callback', async () => {
+		const t = setup();
+		t.setReply((c) => c.error_callback?.({ type: 'popup_closed' }));
+		await expect(t.auth.connect()).rejects.toSatisfy((e) => isGoogleError(e, 'auth-needed'));
+		expect(t.auth.status).toBe('needs-reconnect');
+	});
+
+	it('getToken requires a prior connection', async () => {
+		const t = setup();
+		await expect(t.auth.getToken()).rejects.toSatisfy((e) => isGoogleError(e, 'auth-needed'));
+		expect(t.requests).toHaveLength(0);
+	});
+
+	it('fails clearly without a client ID', async () => {
+		const t = setup({ clientId: '' });
+		expect(t.auth.configured).toBe(false);
+		await expect(t.auth.connect()).rejects.toSatisfy((e) => isGoogleError(e, 'auth-needed'));
+	});
+
+	it('reports offline when the script cannot load', async () => {
+		const auth = createGoogleAuth({
+			clientId: 'cid',
+			flag: { get: () => true, set: () => {} },
+			loadGis: async () => {
+				throw new Error('blocked');
+			}
+		});
+		await expect(auth.connect()).rejects.toSatisfy((e) => isGoogleError(e, 'offline'));
+	});
+
+	it('disconnect revokes the token and clears the flag', async () => {
+		const t = setup();
+		await t.auth.connect();
+		await t.auth.disconnect();
+		expect(t.revoke).toHaveBeenCalledWith('tok');
+		expect(t.isFlagged()).toBe(false);
+		expect(t.auth.status).toBe('disconnected');
+	});
+
+	it('notifies status listeners', async () => {
+		const t = setup();
+		const seen: string[] = [];
+		t.auth.onStatusChange((s) => seen.push(s));
+		await t.auth.connect();
+		await t.auth.disconnect();
+		expect(seen).toEqual(['connected', 'disconnected']);
+	});
+});
