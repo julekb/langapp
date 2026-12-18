@@ -11,6 +11,7 @@
 		previewFor,
 		type ReviewItem
 	} from '#lib/review/session.js';
+	import { requestSync } from '#lib/sync/index.js';
 	import { CardStateKind, type IntervalPreview, type Rating } from '#lib/srs/index.js';
 
 	/** A card that was just graded Again/Hard and comes back within this time stays in the session. */
@@ -40,6 +41,10 @@
 	const total = $derived(done + queue.length);
 	const finished = $derived(!loading && !error && queue.length === 0 && done > 0);
 	const empty = $derived(!loading && !error && queue.length === 0 && done === 0);
+
+	$effect(() => {
+		if (finished) requestSync();
+	});
 
 	async function start() {
 		try {

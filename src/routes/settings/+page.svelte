@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { getRepos, isMemoryOnly, type Repos } from '#lib/db/index.js';
 	import { googleAuth, isGoogleError, type AuthStatus } from '#lib/google/index.js';
+	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
 	import pkg from '../../../package.json';
 	import {
 		DEFAULT_SETTINGS,
@@ -35,8 +36,33 @@
 	let googleStatus = $state<AuthStatus>(googleAuth.status);
 	let googleMessage = $state('');
 
+	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
+	let syncUnsubscribe: (() => void) | undefined;
+
+	function syncNow() {
+		void getSyncEngine().then((e) => e.sync());
+	}
+
+	function syncLabel(s: SyncStatus): string {
+		switch (s.kind) {
+			case 'idle':
+				return googleStatus === 'connected' ? 'Not synced yet' : 'Connect Google to sync';
+			case 'syncing':
+				return 'Syncing';
+			case 'synced':
+				return `Synced ${new Date(s.at).toLocaleString()}`;
+			case 'offline':
+				return 'Offline';
+			case 'needs-reconnect':
+				return 'Reconnect Google to sync';
+			case 'error':
+				return `Sync failed: ${s.message}`;
+		}
+	}
+
 	onMount(() => {
 		const unsubscribe = googleAuth.onStatusChange((s) => (googleStatus = s));
+		getSyncEngine().then((e) => (syncUnsubscribe = e.subscribe((s) => (syncStatus = s))));
 		(async () => {
 			try {
 				repos = await getRepos();
@@ -48,7 +74,10 @@
 				loaded = true;
 			}
 		})();
-		return unsubscribe;
+		return () => {
+			unsubscribe();
+			syncUnsubscribe?.();
+		};
 	});
 
 	async function save<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
@@ -205,7 +234,21 @@
 		{#if googleMessage}
 			<p class="secondary" role="status">{googleMessage}</p>
 		{/if}
-		<p class="secondary">Sync: coming soon.</p>
+		<div class="rows">
+			<div class="row">
+				<span>Sync</span>
+				<span class="value" data-testid="sync-status" role="status">{syncLabel(syncStatus)}</span>
+			</div>
+			<div class="row">
+				<button
+					type="button"
+					disabled={googleStatus !== 'connected' || syncStatus.kind === 'syncing'}
+					onclick={syncNow}
+				>
+					Sync now
+				</button>
+			</div>
+		</div>
 	</section>
 
 	<section aria-labelledby="data-heading">
