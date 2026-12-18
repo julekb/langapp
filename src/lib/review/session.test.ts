@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createRepos, type Db, type Repos } from '#lib/db/index.js';
+import { openTestDb } from '#lib/db/testing.js';
+import { createInitialState, previewIntervals, reviewCard } from '#lib/srs/index.js';
+import { describeNextDue, gradeItem, loadSession, nextDueAfter } from './session.js';
+
+const NOW = new Date(2026, 11, 18, 10, 0).getTime();
+let db: Db;
+let repos: Repos;
+
+async function addCard(front: string, createdAt: number) {
+	const card = await repos.cards.create({ front, back: `${front}-en` });
+	await db.run('UPDATE cards SET created_at = ? WHERE id = ?', [createdAt, card.id]);
+	return card;
+}
+
+beforeEach(async () => {
+	db = await openTestDb();
+	repos = createRepos(db);
+	await repos.meta.set('device_id', 'dev-1');
+});
+
+describe('loadSession', () => {
+	it('lists new cards oldest first, with or without stored state', async () => {
+		const b = await addCard('b', 2000);
+		const a = await addCard('a', 1000);
+		await repos.cardState.save({ card_id: a.id, ...createInitialState(1000) });
+		const items = await loadSession(db, NOW);
+		expect(items.map((i) => i.card.id)).toEqual([a.id, b.id]);
+	});
+
+	it('respects the daily new card limit from settings', async () => {
+		for (let i = 0; i < 5; i++) await addCard(`w${i}`, 1000 + i);
+		await repos.settings.set('new_cards_per_day', 3);
+		expect(await loadSession(db, NOW)).toHaveLength(3);
+	});
+
+	it('is empty when nothing is due', async () => {
+		const c = await addCard('x', 1000);
+		const r = reviewCard(createInitialState(1000), 4, NOW);
+		await repos.cardState.save({ card_id: c.id, ...r.state });
+		expect(await loadSession(db, NOW)).toHaveLength(0);
+	});
+});
+
+describe('gradeItem', () => {
+	it('saves state and log matching the scheduler output', async () => {
+		const card = await addCard('hola', 1000);
+		const [item] = await loadSession(db, NOW);
+		const result = await gradeItem(db, item, 3, NOW, 4321);
+
+		const expected = reviewCard(item.state, 3, NOW);
+		expect(result).toEqual(expected);
+		const stored = await repos.cardState.get(card.id);
+		expect(stored).toMatchObject(expected.state);
+		const logs = await repos.reviewLogs.listByCard(card.id);
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toMatchObject({ ...expected.log, duration_ms: 4321, device_id: 'dev-1' });
+	});
+
+	it('uses the preview interval as the next due time', async () => {
+		const card = await addCard('hola', 1000);
+		const [item] = await loadSession(db, NOW);
+		const preview = previewIntervals(item.state, NOW);
+		await gradeItem(db, item, 4, NOW, 0);
+		expect((await repos.cardState.get(card.id))!.due).toBe(preview[3].due);
+	});
+
+	it('rolls back the state when the log cannot be written', async () => {
+		const card = await addCard('hola', 1000);
+		const [item] = await loadSession(db, NOW);
+		await db.exec('DROP TABLE review_logs');
+		await expect(gradeItem(db, item, 3, NOW, 0)).rejects.toThrow();
+		expect(await repos.cardState.get(card.id)).toBeNull();
+	});
+
+	it('counts toward the daily new limit', async () => {
+		for (let i = 0; i < 3; i++) await addCard(`w${i}`, 1000 + i);
+		await repos.settings.set('new_cards_per_day', 2);
+		const first = await loadSession(db, NOW);
+		for (const item of first) await gradeItem(db, item, 3, NOW, 0);
+		// Both new cards were started today; the third must wait for tomorrow.
+		const again = await loadSession(db, NOW + 60_000);
+		expect(again.every((i) => i.card.front !== 'w2')).toBe(true);
+	});
+});
+
+describe('end screen helpers', () => {
+	it('finds the earliest future due time', async () => {
+		const c = await addCard('x', 1000);
+		const r = reviewCard(createInitialState(1000), 3, NOW);
+		await repos.cardState.save({ card_id: c.id, ...r.state });
+		expect(await nextDueAfter(db, NOW)).toBe(r.state.due);
+		expect(await nextDueAfter(db, r.state.due + 1)).toBeNull();
+	});
+
+	it('describes the next due time', () => {
+		expect(describeNextDue(null, NOW)).toMatch(/No cards/);
+		expect(describeNextDue(NOW + 10 * 60_000, NOW)).toBe('Next card in 10 min.');
+		expect(describeNextDue(new Date(2026, 11, 19, 9).getTime(), NOW)).toBe('Next card tomorrow.');
+		expect(describeNextDue(new Date(2026, 11, 22, 9).getTime(), NOW)).toBe('Next card in 4 days.');
+	});
+});
