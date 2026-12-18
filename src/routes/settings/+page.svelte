@@ -5,6 +5,8 @@
 	import {
 		getChosenFolder,
 		googleAuth,
+		googleConfig,
+		looksLikeClientId,
 		googlePicker,
 		isGoogleError,
 		setChosenFolder,
@@ -43,6 +45,11 @@
 
 	let googleStatus = $state<AuthStatus>(googleAuth.status);
 	let googleMessage = $state('');
+	let clientIdInput = $state('');
+	let apiKeyInput = $state('');
+	let hasClientId = $state(false);
+	let hasApiKey = $state(false);
+	let configMessage = $state('');
 
 	let folder = $state<PickedFolder | null>(null);
 
@@ -74,6 +81,16 @@
 
 	onMount(() => {
 		const unsubscribe = googleAuth.onStatusChange((s) => (googleStatus = s));
+		googleConfig.load().then(
+			(c) => {
+				clientIdInput = c.clientId;
+				apiKeyInput = c.apiKey;
+				hasClientId = !!c.clientId;
+				hasApiKey = !!c.apiKey;
+				void googleAuth.prepare();
+			},
+			() => {}
+		);
 		getChosenFolder().then(
 			(f) => (folder = f),
 			() => {}
@@ -108,13 +125,31 @@
 		}
 	}
 
+	async function saveGoogleConfig() {
+		configMessage = '';
+		const clientId = clientIdInput.trim();
+		if (clientId && !looksLikeClientId(clientId)) {
+			configMessage =
+				'That does not look like a client ID. It ends with .apps.googleusercontent.com.';
+			return;
+		}
+		try {
+			const c = await googleConfig.save({ clientId, apiKey: apiKeyInput });
+			hasClientId = !!c.clientId;
+			hasApiKey = !!c.apiKey;
+			configMessage = 'Saved.';
+			void googleAuth.prepare();
+		} catch (e) {
+			configMessage = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
 	// Call connect() straight from the tap, before any await: browsers (iOS Safari
 	// especially) block Google's popup otherwise.
 	function connectGoogle() {
 		googleMessage = '';
 		if (!googleAuth.configured) {
-			googleMessage =
-				'Google sign-in is not set up in this build: the PUBLIC_GOOGLE_CLIENT_ID variable is missing.';
+			googleMessage = 'Paste your Google client ID in Settings';
 			return;
 		}
 		googleAuth.connect().then(
@@ -132,8 +167,7 @@
 	function chooseFolder() {
 		googleMessage = '';
 		if (!googlePicker.configured) {
-			googleMessage =
-				'The folder picker is not set up in this build: PUBLIC_GOOGLE_API_KEY or PUBLIC_GOOGLE_APP_ID is missing.';
+			googleMessage = 'Paste your Google client ID and API key in Settings';
 			return;
 		}
 		googlePicker
@@ -255,6 +289,42 @@
 	<section aria-labelledby="google-heading">
 		<h2 id="google-heading">Google</h2>
 		<div class="rows">
+			<div class="field">
+				<label for="google-client-id">Client ID</label>
+				<input
+					id="google-client-id"
+					type="text"
+					autocomplete="off"
+					autocapitalize="none"
+					spellcheck="false"
+					placeholder="123456-abc.apps.googleusercontent.com"
+					bind:value={clientIdInput}
+				/>
+			</div>
+			<div class="field">
+				<label for="google-api-key">Picker API key</label>
+				<input
+					id="google-api-key"
+					type="text"
+					autocomplete="off"
+					autocapitalize="none"
+					spellcheck="false"
+					placeholder="AIza…"
+					bind:value={apiKeyInput}
+				/>
+			</div>
+			<div class="row">
+				<button type="button" onclick={saveGoogleConfig}>Save</button>
+			</div>
+		</div>
+		{#if configMessage}
+			<p class="secondary" role="status">{configMessage}</p>
+		{:else if !hasClientId}
+			<p class="secondary">Paste your Google client ID to connect.</p>
+		{:else if !hasApiKey}
+			<p class="secondary">Add the API key to choose a Drive folder.</p>
+		{/if}
+		<div class="rows">
 			<div class="row">
 				<span>Status</span>
 				<span class="value">{googleLabel[googleStatus]}</span>
@@ -357,6 +427,20 @@
 		gap: 12px;
 		min-height: 64px;
 		border-bottom: 1px solid var(--divider);
+	}
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 12px 0;
+		border-bottom: 1px solid var(--divider);
+	}
+	.field input {
+		font: inherit;
+		min-height: 44px;
+		width: 100%;
+		box-sizing: border-box;
+		color: var(--text);
 	}
 	.row.stacked {
 		flex-direction: column;

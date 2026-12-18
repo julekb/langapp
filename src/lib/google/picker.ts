@@ -75,10 +75,7 @@ export async function pickFolder(
 	load: () => Promise<PickerApi> = loadPickerApi
 ): Promise<PickedFolder | null> {
 	if (!pickerConfigured(config)) {
-		throw new GoogleError(
-			'auth-needed',
-			'PUBLIC_GOOGLE_API_KEY or PUBLIC_GOOGLE_APP_ID is not set'
-		);
+		throw new GoogleError('auth-needed', 'Google API key or client ID is not set');
 	}
 	const { picker } = await load();
 	return new Promise((resolve) => {

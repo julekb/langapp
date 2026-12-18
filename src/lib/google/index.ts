@@ -1,9 +1,5 @@
-import {
-	PUBLIC_GOOGLE_API_KEY,
-	PUBLIC_GOOGLE_APP_ID,
-	PUBLIC_GOOGLE_CLIENT_ID
-} from '$app/env/public';
 import { getRepos } from '../db/index';
+import { appIdFromClientId, createGoogleConfig } from './config';
 import { createGoogleAuth, type ConnectedFlagStore } from './auth';
 import { createDriveClient } from './drive';
 import { pickFolder, pickerConfigured, type PickedFolder } from './picker';
@@ -11,6 +7,7 @@ import { pickFolder, pickerConfigured, type PickedFolder } from './picker';
 export * from './auth';
 export * from './drive';
 export * from './errors';
+export { looksLikeClientId, type GoogleConfig } from './config';
 export { pickFolder, pickerConfigured, type PickedFolder } from './picker';
 
 const FLAG_KEY = 'langapp.google.connected';
@@ -27,9 +24,12 @@ const localStorageFlag: ConnectedFlagStore = {
 	}
 };
 
+/** Client ID and API key, pasted in Settings and stored in `local_meta`. */
+export const googleConfig = createGoogleConfig(async () => (await getRepos()).meta);
+
 /** App-wide instances. */
 export const googleAuth = createGoogleAuth({
-	clientId: PUBLIC_GOOGLE_CLIENT_ID,
+	clientId: () => googleConfig.current.clientId,
 	flag: localStorageFlag
 });
 
@@ -53,11 +53,14 @@ export async function setChosenFolder(folder: PickedFolder): Promise<void> {
 }
 
 export const googlePicker = {
-	configured: pickerConfigured({ apiKey: PUBLIC_GOOGLE_API_KEY, appId: PUBLIC_GOOGLE_APP_ID }),
-	/** Call straight from a tap; the token is already cached once connected. */
+	get configured() {
+		const { clientId, apiKey } = googleConfig.current;
+		return pickerConfigured({ apiKey, appId: appIdFromClientId(clientId) });
+	},
 	async choose(): Promise<PickedFolder | null> {
 		const token = await googleAuth.getToken();
-		return pickFolder(token, { apiKey: PUBLIC_GOOGLE_API_KEY, appId: PUBLIC_GOOGLE_APP_ID });
+		const { clientId, apiKey } = googleConfig.current;
+		return pickFolder(token, { apiKey, appId: appIdFromClientId(clientId) });
 	}
 };
 
