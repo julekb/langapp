@@ -1,3 +1,4 @@
+import { logInfo } from '../debug/log';
 import { GoogleError } from './errors';
 import type { GisApi, GisTokenClient, GisTokenResponse } from './gis';
 
@@ -79,6 +80,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 
 	function setStatus(next: AuthStatus) {
 		if (next === status) return;
+		logInfo('google', `Auth status: ${status} -> ${next}`);
 		status = next;
 		for (const l of listeners) l(next);
 	}

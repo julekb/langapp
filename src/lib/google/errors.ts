@@ -1,3 +1,5 @@
+import { logWarn } from '../debug/log';
+
 /** Typed errors for Google sign-in and Drive calls. */
 export type GoogleErrorKind =
 	'offline' | 'auth-needed' | 'rate-limited' | 'not-found' | 'no-access' | 'no-folder' | 'http';
@@ -11,6 +13,7 @@ export class GoogleError extends Error {
 		this.name = 'GoogleError';
 		this.kind = kind;
 		this.status = status;
+		logWarn('google', `${kind}${status ? ` (${status})` : ''}: ${message}`);
 	}
 }
 

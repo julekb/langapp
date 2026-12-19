@@ -1,3 +1,4 @@
+import { describe, log, logWarn } from '../debug/log';
 import type { Db, SqlRunner } from '../db/db';
 import type { DriveClient, DriveFileMeta } from '../google/drive';
 import { isGoogleError } from '../google/errors';
@@ -48,6 +49,12 @@ export function createSyncEngine(options: SyncEngineOptions) {
 	let running: Promise<SyncResult> | null = null;
 
 	function setStatus(next: SyncStatus) {
+		if (next.kind !== status.kind || next.kind === 'error')
+			log(
+				next.kind === 'error' || next.kind === 'needs-reconnect' ? 'warn' : 'info',
+				'sync',
+				describe(next)
+			);
 		status = next;
 		for (const l of listeners) l(next);
 	}
@@ -120,6 +127,7 @@ export function createSyncEngine(options: SyncEngineOptions) {
 			setStatus({ kind: 'error', message: 'Drive kept changing during sync. Try again.' });
 			return 'failed';
 		} catch (e) {
+			logWarn('sync', 'Sync failed:', e);
 			if (isGoogleError(e, 'offline')) setStatus({ kind: 'offline' });
 			else if (isGoogleError(e, 'no-folder')) setStatus({ kind: 'no-folder' });
 			else if (isGoogleError(e, 'auth-needed')) setStatus({ kind: 'needs-reconnect' });

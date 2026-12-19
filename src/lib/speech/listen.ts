@@ -1,4 +1,5 @@
 /** Listening with interim results and a silence timeout. */
+import { log } from '../debug/log';
 
 interface AlternativeLike {
 	transcript: string;
@@ -103,6 +104,11 @@ export function listen(opts: ListenOpts): ListenHandle {
 	};
 	rec.onerror = (e) => {
 		error = e.error;
+		log(
+			e.error === 'no-speech' || e.error === 'aborted' ? 'info' : 'warn',
+			'speech',
+			`Recognition error: ${e.error}`
+		);
 	};
 	rec.onend = () => {
 		if (error && !text) settle({ ok: false, error });
