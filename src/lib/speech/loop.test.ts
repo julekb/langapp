@@ -60,7 +60,7 @@ describe('listen', () => {
 		await vi.advanceTimersByTimeAsync(1100);
 		expect(await h.done).toEqual({ ok: false, error: 'no-speech' });
 	});
-	it('gentle mode never cuts the session', async () => {
+	it('gentle mode never cuts a session, joins a running one and starts after it ends', async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
 		const h = listen({ lang: 'es', silenceMs: 500, gentle: true });
@@ -72,11 +72,28 @@ describe('listen', () => {
 		await vi.advanceTimersByTimeAsync(600);
 		expect(await h.done).toEqual({ ok: true, text: 'hola' });
 		expect(first.stopped).toBe(false);
-		const h2 = listen({ lang: 'es', gentle: true });
+
+		// The session is still running: the next listen joins it and ignores old results.
+		const h2 = listen({ lang: 'es', silenceMs: 500, gentle: true });
 		await vi.advanceTimersByTimeAsync(0);
-		h2.abort();
-		expect(await h2.done).toEqual({ ok: false, error: 'aborted' });
+		expect(FakeRec.last).toBe(first);
+		first.onresult?.({
+			results: [
+				{ 0: { transcript: 'hola' }, length: 1, isFinal: true },
+				{ 0: { transcript: ' adiós' }, length: 1, isFinal: true }
+			]
+		});
+		expect(await h2.done).toEqual({ ok: true, text: 'adiós' });
+
+		// After the browser ends it, a new listen starts a new session.
+		first.onend?.();
+		const h3 = listen({ lang: 'es', gentle: true });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(FakeRec.last).not.toBe(first);
+		h3.abort('test');
+		expect(await h3.done).toEqual({ ok: false, error: 'aborted' });
 		expect(FakeRec.last.aborted).toBe(false);
+		FakeRec.last.onend?.();
 	});
 	it('settles on an error without waiting for onend, and reports a muted mic', async () => {
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });

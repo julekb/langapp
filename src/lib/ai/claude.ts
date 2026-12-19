@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { describe, logInfo, logWarn } from '../debug/log';
 import { AiError } from './errors';
+import { cleanApiKey } from './key';
 import { validateJson } from './validate';
 import {
 	MAX_TOKENS,
@@ -46,7 +47,8 @@ export interface ClaudeProviderOptions {
 }
 
 export function createClient(apiKey: string): Anthropic {
-	return new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+	// A line break in the key breaks the Authorization header, so clean it here too.
+	return new Anthropic({ apiKey: cleanApiKey(apiKey), dangerouslyAllowBrowser: true });
 }
 
 /** Sends one request and returns the text of the reply. Throws `AiError`. */

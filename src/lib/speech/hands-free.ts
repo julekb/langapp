@@ -106,7 +106,7 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 			run++;
 			abort?.abort();
 			abort = null;
-			handle?.abort();
+			handle?.abort('hands-free stopped');
 			handle = null;
 			set('idle');
 		},

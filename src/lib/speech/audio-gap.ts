@@ -9,7 +9,10 @@ export function markOutputEnded(): void {
 	lastOutputEnd = Date.now();
 }
 
-export const OUTPUT_GAP_MS = 600;
+/** When speech output last stopped (epoch ms, 0 if never). */
+export const lastOutputEnded = () => lastOutputEnd;
+
+export const OUTPUT_GAP_MS = 350;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -41,5 +44,30 @@ export function waitForVisible(): Promise<void> {
 			resolve();
 		};
 		document.addEventListener('visibilitychange', on);
+	});
+}
+
+/**
+ * Say a short cue and resolve shortly after it ends. On iOS a speech recognition session that
+ * starts right after speech output hears the user; one that starts in silence often stays deaf
+ * (WebKit bug 321436).
+ */
+export function speakCue(text: string, lang: string, timeoutMs = 4000): Promise<void> {
+	const synth = typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
+	if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return Promise.resolve();
+	return new Promise((resolve) => {
+		let done = false;
+		const finish = () => {
+			if (done) return;
+			done = true;
+			markOutputEnded();
+			resolve();
+		};
+		const u = new SpeechSynthesisUtterance(text);
+		u.lang = lang;
+		u.onend = finish;
+		u.onerror = finish;
+		setTimeout(finish, timeoutMs);
+		synth.speak(u);
 	});
 }

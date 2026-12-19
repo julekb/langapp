@@ -8,7 +8,7 @@ import { getRepos } from '../db';
 import type { Repos } from '../db/repos';
 import { pingClaude, createClaudeProvider } from './claude';
 import { AiError, isAiError } from './errors';
-import { getApiKey } from './key';
+import { cleanApiKey, getApiKey } from './key';
 import { getModels } from './models';
 import { TEST_MODEL, type AiProvider } from './types';
 
@@ -16,7 +16,7 @@ export * from './types';
 export { trimHistory } from './claude';
 export { AiError, isAiError, type AiErrorCode } from './errors';
 export { validateJson } from './validate';
-export { getApiKey, setApiKey, removeApiKey, API_KEY_META_KEY } from './key';
+export { cleanApiKey, getApiKey, setApiKey, removeApiKey, API_KEY_META_KEY } from './key';
 export {
 	getModel,
 	getModels,
@@ -64,7 +64,7 @@ export type TestKeyResult = { ok: true } | { ok: false; error: AiError };
 
 /** Checks a key with a tiny Haiku call. Never throws. */
 export async function testKey(key: string): Promise<TestKeyResult> {
-	const trimmed = key.trim();
+	const trimmed = cleanApiKey(key);
 	if (!trimmed) return { ok: false, error: new AiError('no-key') };
 	try {
 		await pingClaude(trimmed, TEST_MODEL);
