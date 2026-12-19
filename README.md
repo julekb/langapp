@@ -42,8 +42,8 @@ To check it by hand, put the client ID in `.env`, run `npm run dev`, open http:/
 Sync stores `langapp.sqlite` in a `langapp` folder in your Drive. After Connect Google the app finds that folder or creates it, so there is nothing to pick. The app uses the `drive.file` scope, so it only sees files it creates. Nothing Google-related is set in the build: you paste the client ID into the app, and it stays on that device.
 
 1. In Google Cloud, create a project.
-2. Enable the **Google Drive API**.
-3. OAuth consent screen: External, Testing, add your Google account as a test user, scope `drive.file`, and `drive.readonly` if you will import Google Docs.
+2. Enable the **Google Drive API**, and the **Google Docs API** if you will import Google Docs.
+3. OAuth consent screen: External, Testing, add your Google account as a test user, scope `drive.file`, and `documents.readonly` if you will import Google Docs.
 4. Create an OAuth client (Web application) with authorized JavaScript origins `https://julekb.github.io` and `http://localhost:5173`. Copy the client ID.
 5. In the app: Settings, Google, paste the client ID, Save. Then Connect Google. Repeat on each device; they all use the same `langapp` folder.
 
@@ -53,7 +53,7 @@ To end the 7-day sign-in limit, move the OAuth consent screen from Testing to **
 
 Only Google accounts you added as test users can sign in while the consent screen is in Testing.
 
-Importing a Google Doc: the app asks for the extra `https://www.googleapis.com/auth/drive.readonly` scope only the first time you import a Doc, not at sign-in. Sync keeps using `drive.file`. While the consent screen is in Testing, Google shows a "Google hasn't verified this app" warning on that prompt: choose Advanced, then Continue. This is expected with your own client ID.
+Importing a Google Doc: paste the Doc link on Import notes and tap Fetch doc. The app reads the Doc with the Google Docs API (`docs.googleapis.com/v1/documents/{id}`) and asks for the extra `https://www.googleapis.com/auth/documents.readonly` scope only the first time, not at sign-in. Sync keeps using `drive.file`. No Picker is used. If you untick the permission, or the Docs API is off, the import page says so and offers Reconnect. Settings, Google has the click-by-click setup steps. While the consent screen is in Testing, Google shows a "Google hasn't verified this app" warning on that prompt: choose Advanced, then Continue. This is expected with your own client ID.
 
 ## AI
 

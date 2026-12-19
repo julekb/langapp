@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createDocsClient, parseDocId } from './docs';
+import { createDocsClient, documentText, parseDocId } from './docs';
 import { isGoogleError } from './errors';
 
 const ID = '1AbC_dEf-GhIjKlMnOpQrStUvWxYz0123456789';
@@ -27,23 +27,69 @@ describe('parseDocId', () => {
 	});
 });
 
+const para = (text: string) => ({ paragraph: { elements: [{ textRun: { content: text } }] } });
+
+/** A fake Docs API answer with two tabs, a table and a table of contents. */
+const DOC = {
+	tabs: [
+		{
+			documentTab: {
+				body: {
+					content: [
+						{ tableOfContents: { content: [para('Clase 1\n')] } },
+						para('Clase 1\n'),
+						para('hola = hello\n'),
+						{
+							table: {
+								tableRows: [
+									{ tableCells: [{ content: [para('perro\n')] }, { content: [para('dog\n')] }] }
+								]
+							}
+						}
+					]
+				}
+			},
+			childTabs: [{ documentTab: { body: { content: [para('adiós = bye\n')] } } }]
+		}
+	]
+};
+
+const json = (body: unknown, status = 200) =>
+	new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+const googleError = (status: number, reason: string) =>
+	json({ error: { code: status, status: 'PERMISSION_DENIED', details: [{ reason }] } }, status);
+
+describe('documentText', () => {
+	it('reads paragraphs, tables and every tab, skipping the table of contents', () => {
+		expect(documentText(DOC)).toBe('Clase 1\nhola = hello\nperro\tdog\n\nadiós = bye');
+	});
+	it('falls back to body when there are no tabs', () => {
+		expect(documentText({ body: { content: [para('uno\n'), para('dos\n')] } })).toBe('uno\ndos');
+	});
+	it('is empty for an empty Doc', () => {
+		expect(documentText({})).toBe('');
+	});
+});
+
 function setup(res: Response | Error) {
 	const fetchMock = vi.fn<typeof fetch>(async () => {
 		if (res instanceof Error) throw res;
 		return res;
 	});
 	const getToken = vi.fn(async () => 'tok');
-	const client = createDocsClient({ getToken, fetch: fetchMock });
-	return { client, fetchMock, getToken };
+	const onBadToken = vi.fn();
+	const client = createDocsClient({ getToken, fetch: fetchMock, onBadToken });
+	return { client, fetchMock, getToken, onBadToken };
 }
 
 describe('fetchDocText', () => {
-	it('exports the Doc as plain text with the token', async () => {
-		const { client, fetchMock } = setup(new Response('hola\nadiós'));
-		expect(await client.fetchDocText(ID)).toBe('hola\nadiós');
+	it('reads the Doc with the Docs API and the token', async () => {
+		const { client, fetchMock } = setup(json(DOC));
+		expect(await client.fetchDocText(ID)).toBe('Clase 1\nhola = hello\nperro\tdog\n\nadiós = bye');
 		const [url, init] = fetchMock.mock.calls[0];
 		expect(String(url)).toBe(
-			`https://www.googleapis.com/drive/v3/files/${ID}/export?mimeType=text/plain`
+			`https://docs.googleapis.com/v1/documents/${ID}?includeTabsContent=true`
 		);
 		expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
 	});
@@ -51,14 +97,36 @@ describe('fetchDocText', () => {
 	it.each([
 		[403, 'no-access', /No access/],
 		[404, 'not-found', /not found/],
-		[401, 'auth-needed', /token/],
+		[401, 'auth-needed', /Reconnect/],
 		[500, 'http', /500/]
 	] as const)('maps %i to %s', async (status, kind, message) => {
-		const { client } = setup(new Response('{}', { status }));
+		const { client } = setup(json({}, status));
 		const err = await client.fetchDocText(ID).catch((e) => e);
 		expect(isGoogleError(err, kind)).toBe(true);
 		expect(err.status).toBe(status);
 		expect(err.message).toMatch(message);
+	});
+
+	it('drops the token after a 401, without asking for consent again', async () => {
+		const { client, onBadToken } = setup(json({}, 401));
+		await client.fetchDocText(ID).catch(() => {});
+		expect(onBadToken).toHaveBeenCalledWith(false);
+	});
+
+	it('asks for Reconnect when the token lacks the Docs scope', async () => {
+		const { client, onBadToken } = setup(googleError(403, 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'));
+		const err = await client.fetchDocText(ID).catch((e) => e);
+		expect(isGoogleError(err, 'auth-needed')).toBe(true);
+		expect(err.message).toMatch(/Reconnect/);
+		expect(onBadToken).toHaveBeenCalledWith(true);
+	});
+
+	it('says when the Docs API is turned off', async () => {
+		const { client, onBadToken } = setup(googleError(403, 'SERVICE_DISABLED'));
+		const err = await client.fetchDocText(ID).catch((e) => e);
+		expect(isGoogleError(err, 'api-disabled')).toBe(true);
+		expect(err.message).toMatch(/Google Docs API/);
+		expect(onBadToken).not.toHaveBeenCalled();
 	});
 
 	it('maps network failures to offline', async () => {

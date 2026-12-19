@@ -2,6 +2,8 @@
 export interface GisTokenResponse {
 	access_token?: string;
 	expires_in?: string | number;
+	/** Space-separated scopes the token covers. */
+	scope?: string;
 	error?: string;
 	error_description?: string;
 }

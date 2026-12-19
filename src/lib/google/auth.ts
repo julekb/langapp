@@ -4,8 +4,8 @@ import type { GisApi, GisTokenClient, GisTokenResponse } from './gis';
 
 /** Only files the app creates. */
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-/** Read any Doc the user can open. Asked for only when importing a Doc. */
-export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+/** Read Google Docs the user can open (Docs API). Asked for only when importing a Doc. */
+export const DOCS_READONLY_SCOPE = 'https://www.googleapis.com/auth/documents.readonly';
 export const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 
 /** Refresh this long before the token expires. */
@@ -202,6 +202,8 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 	}
 
 	const extra = new Map<string, { token: string; expiresAt: number }>();
+	/** Scopes to ask for again with the consent screen (the user unchecked them before). */
+	const askAgain = new Set<string>();
 
 	/**
 	 * A token that also covers `scope`, for features that need more than sync
@@ -212,7 +214,8 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		const cached = extra.get(scope);
 		if (cached && now() < cached.expiresAt - EXPIRY_MARGIN_MS) return cached.token;
 		const clientId = readClientId();
-		if (!clientId) throw new GoogleError('auth-needed', 'Google client ID is not set');
+		if (!clientId)
+			throw new GoogleError('auth-needed', 'Paste your Google client ID in Settings first.');
 		const api = gis ?? (await loadGis());
 		return new Promise<string>((resolve, reject) => {
 			const scoped = api.accounts.oauth2.initTokenClient({
@@ -229,6 +232,18 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 						);
 						return;
 					}
+					// Google lets the user uncheck a permission: then the token lacks it.
+					if (typeof response.scope === 'string' && !response.scope.split(' ').includes(scope)) {
+						askAgain.add(scope);
+						reject(
+							new GoogleError(
+								'auth-needed',
+								'Google did not give the app permission to read your Docs. Tap Reconnect and tick the box.'
+							)
+						);
+						return;
+					}
+					askAgain.delete(scope);
 					const token = response.access_token;
 					extra.set(scope, {
 						token,
@@ -239,12 +254,23 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 				error_callback: (err) => reject(new GoogleError('auth-needed', err.message ?? err.type))
 			});
 			// Granted before: no consent screen, Google just returns a token.
-			scoped.requestAccessToken({ prompt: extra.has(scope) ? SILENT : '' });
+			const prompt = askAgain.has(scope) ? 'consent' : extra.has(scope) ? SILENT : '';
+			scoped.requestAccessToken({ prompt });
 		});
+	}
+
+	/**
+	 * Drop the cached token for `scope` (Google rejected it). With `missing`, the token lacked
+	 * the scope, so the next request shows the consent screen.
+	 */
+	function forgetScope(scope: string, missing = true) {
+		extra.delete(scope);
+		if (missing) askAgain.add(scope);
 	}
 
 	return {
 		getScopedToken,
+		forgetScope,
 		get status() {
 			return status;
 		},
