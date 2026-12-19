@@ -69,7 +69,10 @@
 	const taskLabels: Record<AiTask, string> = {
 		notesImport: 'Notes import',
 		writingExercise: 'Writing exercises',
-		writingCorrection: 'Writing corrections'
+		writingCorrection: 'Writing corrections',
+		conversation: 'Conversation',
+		conversationSummary: 'Conversation summary',
+		checkIn: 'Check-in'
 	};
 
 	let folder = $state<DriveFolder | null>(null);

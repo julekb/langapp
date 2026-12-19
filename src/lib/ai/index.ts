@@ -13,6 +13,7 @@ import { getModels } from './models';
 import { TEST_MODEL, type AiProvider } from './types';
 
 export * from './types';
+export { trimHistory } from './claude';
 export { AiError, isAiError, type AiErrorCode } from './errors';
 export { validateJson } from './validate';
 export { getApiKey, setApiKey, removeApiKey, API_KEY_META_KEY } from './key';
