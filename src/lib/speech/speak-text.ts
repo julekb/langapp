@@ -1,6 +1,5 @@
 /** Speak long text sentence by sentence (Chrome cuts long utterances). */
 import { log } from '../debug/log';
-import { markOutputEnded } from './audio-gap';
 import { audioForSpeaking, audioSpeakingDone } from './audio-session';
 
 /** Split into sentences, then pack/split so each chunk is at most `max` characters. */
@@ -64,7 +63,6 @@ export function speakText(text: string, opts: SpeakTextOptions): Promise<void> {
 			finished = true;
 			clearTimeout(stall);
 			if (current) live.delete(current);
-			markOutputEnded();
 			audioSpeakingDone();
 			signal?.removeEventListener('abort', onAbort);
 			say('info', `done (${why})`);

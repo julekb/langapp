@@ -46,8 +46,17 @@ export function audioSpeakingDone(): void {
 	stopMediaHold();
 }
 
-/** Call before listening: allow the mic. */
+/**
+ * Call before listening: stop any speech output (on iOS the mic stays muted while the tutor
+ * talks), then allow the mic.
+ */
 export function audioForListening(): void {
+	const synth = typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
+	if (synth && (synth.speaking || synth.pending)) {
+		log('info', 'audio', 'stopping speech before listening');
+		synth.cancel();
+	}
+	speaking = false;
 	stopMediaHold();
 	setType('play-and-record');
 }

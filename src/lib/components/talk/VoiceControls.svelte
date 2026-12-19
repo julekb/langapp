@@ -59,7 +59,7 @@
 			: hfState === 'thinking'
 				? 'Thinking'
 				: hfState === 'tap'
-					? "Didn't catch that"
+					? 'Your turn'
 					: 'Speaking'
 	);
 
@@ -138,8 +138,8 @@
 		interim = '';
 		const loop = createHandsFree({
 			listen: makeListen({ lang, silenceMs }),
-			// iPhone only hears listens started from a tap, so each turn waits for one.
-			tapToListen: isIOS(),
+			// iPhone only hears a listen started from a tap: one session per tap, no auto-restart.
+			listenOnTap: ios,
 			speak: async (text, signal) => {
 				if (voice) await speakText(text, { voice, rate, signal });
 			},
@@ -215,7 +215,9 @@
 					Stop
 				</button>
 				{#if ios}
-					<p class="secondary hint" data-testid="hf-sound-hint">No sound? Turn up the volume.</p>
+					<p class="secondary hint" data-testid="hf-sound-hint">
+						On iPhone, tap to talk each turn. No sound? Turn up the volume.
+					</p>
 				{/if}
 			</div>
 		{:else}
