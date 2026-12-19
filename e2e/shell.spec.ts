@@ -8,5 +8,5 @@ test('shell shows the four tabs and navigates', async ({ page }) => {
 		await expect(nav.getByRole('link', { name })).toBeVisible();
 	}
 	await nav.getByRole('link', { name: 'Talk' }).click();
-	await expect(page.getByText('Coming soon')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Talk' })).toBeVisible();
 });
