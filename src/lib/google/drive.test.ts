@@ -49,6 +49,29 @@ describe('drive client', () => {
 		expect(calls).toHaveLength(0);
 	});
 
+	it('uses the existing langapp folder', async () => {
+		const { client, calls } = setup([json({ files: [{ id: 'd1', name: 'langapp' }] })], null);
+		expect(await client.ensureFolder()).toEqual({ id: 'd1', name: 'langapp' });
+		const url = new URL(calls[0].url);
+		expect(url.searchParams.get('q')).toContain("name = 'langapp'");
+		expect(url.searchParams.get('q')).toContain("mimeType = 'application/vnd.google-apps.folder'");
+		expect(url.searchParams.get('orderBy')).toBe('createdTime');
+		expect(calls).toHaveLength(1);
+	});
+
+	it('creates the langapp folder when there is none', async () => {
+		const { client, calls } = setup(
+			[json({ files: [] }), json({ id: 'd2', name: 'langapp' })],
+			null
+		);
+		expect(await client.ensureFolder()).toEqual({ id: 'd2', name: 'langapp' });
+		expect(calls[1].init.method).toBe('POST');
+		expect(JSON.parse(calls[1].init.body as string)).toEqual({
+			name: 'langapp',
+			mimeType: 'application/vnd.google-apps.folder'
+		});
+	});
+
 	it('returns null when no file exists', async () => {
 		const { client } = setup([json({ files: [] })]);
 		expect(await client.find()).toBeNull();

@@ -1,14 +1,12 @@
 import { getRepos } from '../db/index';
-import { appIdFromClientId, createGoogleConfig } from './config';
+import { createGoogleConfig } from './config';
 import { createGoogleAuth, type ConnectedFlagStore } from './auth';
 import { createDriveClient, type DriveClient } from './drive';
-import { pickFolder, pickerConfigured, type PickedFolder } from './picker';
 
 export * from './auth';
 export * from './drive';
 export * from './errors';
 export { looksLikeClientId, type GoogleConfig } from './config';
-export { pickFolder, pickerConfigured, type PickedFolder } from './picker';
 
 const FLAG_KEY = 'langapp.google.connected';
 
@@ -24,7 +22,7 @@ const localStorageFlag: ConnectedFlagStore = {
 	}
 };
 
-/** Client ID and API key, pasted in Settings and stored in `local_meta`. */
+/** Client ID, pasted in Settings and stored in `local_meta`. */
 export const googleConfig = createGoogleConfig(async () => (await getRepos()).meta);
 
 const HINT_KEY = 'langapp.google.hint';
@@ -50,39 +48,44 @@ export const googleAuth = createGoogleAuth({
 	}
 });
 
-const FOLDER_ID_KEY = 'drive_folder_id';
-const FOLDER_NAME_KEY = 'drive_folder_name';
+// New keys: a folder chosen with the old picker is ignored, so every device
+// ends up in the same auto-created "langapp" folder.
+const FOLDER_ID_KEY = 'drive_app_folder_id';
+const FOLDER_NAME_KEY = 'drive_app_folder_name';
 
-/** The Drive folder the user chose (kept in `local_meta`, per device). */
-export async function getChosenFolder(): Promise<PickedFolder | null> {
+export interface DriveFolder {
+	id: string;
+	name: string;
+}
+
+/** The Drive folder used for sync (kept in `local_meta`, per device). */
+export async function getDriveFolder(): Promise<DriveFolder | null> {
 	const { meta } = await getRepos();
 	const id = await meta.get(FOLDER_ID_KEY);
 	if (!id) return null;
-	return { id, name: (await meta.get(FOLDER_NAME_KEY)) ?? 'Chosen folder' };
+	return { id, name: (await meta.get(FOLDER_NAME_KEY)) ?? 'langapp' };
 }
 
-export async function setChosenFolder(folder: PickedFolder): Promise<void> {
-	const { meta } = await getRepos();
-	await meta.set(FOLDER_ID_KEY, folder.id);
-	await meta.set(FOLDER_NAME_KEY, folder.name);
-	// A new folder has a different file: forget the old Drive version.
-	await meta.set('sync_drive_version', '');
-}
+let finding: Promise<DriveFolder> | null = null;
 
-export const googlePicker = {
-	get configured() {
-		const { clientId, apiKey } = googleConfig.current;
-		return pickerConfigured({ apiKey, appId: appIdFromClientId(clientId) });
-	},
-	async choose(): Promise<PickedFolder | null> {
-		const token = await googleAuth.getToken();
-		const { clientId, apiKey } = googleConfig.current;
-		return pickFolder(token, { apiKey, appId: appIdFromClientId(clientId) });
-	}
-};
+/** The stored folder, or the "langapp" folder in Drive (found or created on first sync). */
+async function folderIdForSync(): Promise<string> {
+	const stored = await getDriveFolder();
+	if (stored) return stored.id;
+	finding ??= (async () => {
+		const found = await drive.ensureFolder();
+		const { meta } = await getRepos();
+		await meta.set(FOLDER_ID_KEY, found.id);
+		await meta.set(FOLDER_NAME_KEY, found.name);
+		// A different folder means a different file: forget the old Drive version.
+		await meta.set('sync_drive_version', '');
+		return found;
+	})().finally(() => (finding = null));
+	return (await finding).id;
+}
 
 export const drive: DriveClient = createDriveClient({
-	getFolderId: async () => (await getChosenFolder())?.id ?? null,
+	getFolderId: folderIdForSync,
 	getToken: () => googleAuth.getToken(),
 	refreshToken: () => googleAuth.refreshToken()
 });

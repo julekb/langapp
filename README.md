@@ -33,20 +33,19 @@ Copy `.env.example` to `.env` for local use.
 
 ## Google sign-in (T10)
 
-Code is in `src/lib/google/`: `googleAuth` (token model, in-memory token, silent refresh) and `drive` (find, download, create, update the `langapp.sqlite` file in the Drive folder you pick). Without a client ID pasted in Settings, Connect Google asks you to paste one.
+Code is in `src/lib/google/`: `googleAuth` (token model, in-memory token, silent refresh) and `drive` (find, download, create, update the `langapp.sqlite` file in the app's `langapp` Drive folder). Without a client ID pasted in Settings, Connect Google asks you to paste one.
 
 To check it by hand, put the client ID in `.env`, run `npm run dev`, open http://localhost:5173/dev/google (dev only), tap Connect, then Upload and download test file.
 
 ## Google setup
 
-Sync stores `langapp.sqlite` in a Drive folder you choose. The app uses the `drive.file` scope, so it only sees files it creates and the folder you pick. Nothing Google-related is set in the build: you paste the client ID and API key into the app, and they stay on that device.
+Sync stores `langapp.sqlite` in a `langapp` folder in your Drive. After Connect Google the app finds that folder or creates it, so there is nothing to pick. The app uses the `drive.file` scope, so it only sees files it creates. Nothing Google-related is set in the build: you paste the client ID into the app, and it stays on that device.
 
 1. In Google Cloud, create a project.
-2. Enable the **Google Drive API** and the **Google Picker API**.
+2. Enable the **Google Drive API**.
 3. OAuth consent screen: External, Testing, add your Google account as a test user, scope `drive.file`.
 4. Create an OAuth client (Web application) with authorized JavaScript origins `https://julekb.github.io` and `http://localhost:5173`. Copy the client ID.
-5. Create an API key restricted to the Picker API and the referrers `https://julekb.github.io/*` and `http://localhost:5173/*`.
-6. In the app: Settings, Google, paste the client ID and API key, Save. Then Connect Google and Choose folder. Repeat the paste on each device; pick the same folder.
+5. In the app: Settings, Google, paste the client ID, Save. Then Connect Google. Repeat on each device; they all use the same `langapp` folder.
 
 Staying signed in: the app remembers that you connected and your account email. On open, and whenever its 1-hour token expires, it asks Google for a new token silently (no popup). You only need to tap Connect Google again when Google requires interaction: iOS or Safari cleared site data or blocks third-party cookies, you were signed out of Google or revoked access, Google asks you to sign in again (for example every 7 days while the consent screen is in Testing), or you cleared the app's data. The app then shows "Reconnect" and one tap fixes it.
 
