@@ -14,7 +14,7 @@ export class SqliteHost {
 
 	/** Open the main database. Tries OPFS, falls back to memory. */
 	async openMain(
-		options: { persist?: boolean; filename?: string } = {}
+		options: { persist?: boolean; filename?: string; retryDelaysMs?: number[] } = {}
 	): Promise<{ handle: number; mode: StorageMode; fallbackReason?: string }> {
 		if (this.mainHandle !== null) {
 			return { handle: this.mainHandle, mode: this.mode! };
@@ -22,15 +22,27 @@ export class SqliteHost {
 		const filename = options.filename ?? '/langapp.sqlite3';
 		let fallbackReason: string | undefined;
 		if (options.persist !== false) {
-			try {
-				const pool = await this.sqlite3.installOpfsSAHPoolVfs({ name: 'langapp-sahpool' });
-				const db = new pool.OpfsSAHPoolDb(filename);
-				this.mainHandle = this.register(db);
-				this.mode = 'opfs';
-				return { handle: this.mainHandle, mode: 'opfs' };
-			} catch (e) {
-				fallbackReason = e instanceof Error ? e.message : String(e);
+			// The pool can be briefly locked by an app instance that is still closing (seen on iOS),
+			// so try a few times before falling back to memory.
+			const delays = options.retryDelaysMs ?? [300, 1000, 2500];
+			const failures: string[] = [];
+			for (let attempt = 0; attempt <= delays.length; attempt++) {
+				try {
+					const pool = await this.sqlite3.installOpfsSAHPoolVfs({ name: 'langapp-sahpool' });
+					const db = new pool.OpfsSAHPoolDb(filename);
+					this.mainHandle = this.register(db);
+					this.mode = 'opfs';
+					return {
+						handle: this.mainHandle,
+						mode: 'opfs',
+						fallbackReason: failures.length ? `opened after: ${failures.join('; ')}` : undefined
+					};
+				} catch (e) {
+					failures.push(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+					if (attempt < delays.length) await new Promise((r) => setTimeout(r, delays[attempt]));
+				}
 			}
+			fallbackReason = failures.join('; ');
 		}
 		this.mainHandle = this.register(new this.sqlite3.oo1.DB(':memory:', 'c'));
 		this.mode = 'memory';

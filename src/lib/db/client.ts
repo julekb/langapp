@@ -71,7 +71,10 @@ export function openMainDb(): Promise<Db> {
 		const client = await getClient();
 		const info = await client.request<OpenMainResult>({ op: 'openMain' });
 		const db = new Db(client.backend(info.handle), info.mode, info.fallbackReason);
-		logInfo('db', `Opened: ${info.mode}${info.fallbackReason ? ` (${info.fallbackReason})` : ''}`);
+		const detail = info.fallbackReason ? ` (${info.fallbackReason})` : '';
+		if (info.mode === 'memory')
+			logError('db', `Storage is memory only, data will not persist${detail}`);
+		else logInfo('db', `Opened: ${info.mode}${detail}`);
 		await migrate(db);
 		return db;
 	})();

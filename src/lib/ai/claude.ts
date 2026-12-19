@@ -1,6 +1,7 @@
 /** Claude adapter. The only file that imports the Anthropic SDK. */
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
+import { describe, logInfo, logWarn } from '../debug/log';
 import { AiError } from './errors';
 import { validateJson } from './validate';
 import {
@@ -56,9 +57,15 @@ async function send(
 	system: string | undefined,
 	messages: CompleteOptions['messages'],
 	schema?: CompleteOptions['schema'],
-	effort?: 'low' | 'medium' | 'high'
+	effort?: 'low' | 'medium' | 'high',
+	label = 'request'
 ): Promise<Anthropic.Message> {
 	let res;
+	const t0 = Date.now();
+	logInfo(
+		'ai',
+		`${label}: start model=${model} messages=${messages.length}${schema ? ' json' : ''}`
+	);
 	try {
 		res = await client.messages.create({
 			model,
@@ -77,9 +84,22 @@ async function send(
 				: {})
 		});
 	} catch (e) {
+		logWarn('ai', `${label}: failed after ${Date.now() - t0}ms:`, e);
 		throw mapError(e);
 	}
+	logInfo('ai', `${label}: done in ${Date.now() - t0}ms ${summary(res)}`);
 	return res;
+}
+
+/** Stop reason, token use and request id, for the debug log. */
+function summary(res: Anthropic.Message): string {
+	const u = res.usage;
+	const id = (res as { _request_id?: string | null })._request_id;
+	return (
+		`stop=${res.stop_reason} in=${u?.input_tokens} out=${u?.output_tokens}` +
+		(u?.cache_read_input_tokens ? ` cached=${u.cache_read_input_tokens}` : '') +
+		(id ? ` id=${id}` : '')
+	);
 }
 
 /** The text of a reply. Throws `AiError` on a refusal or a cut-off reply. */
@@ -93,10 +113,14 @@ function replyText(res: Anthropic.Message): string {
 async function* streamText(
 	client: Anthropic,
 	model: string,
-	{ system, messages, signal }: StreamOptions
+	{ task, system, messages, signal }: StreamOptions
 ): AsyncGenerator<string> {
 	if (signal?.aborted) return;
 	let final: Anthropic.Message;
+	const t0 = Date.now();
+	let first = 0;
+	let chars = 0;
+	logInfo('ai', `${task} stream: start model=${model} messages=${messages.length}`);
 	try {
 		const stream = client.messages.stream(
 			{
@@ -109,14 +133,24 @@ async function* streamText(
 		);
 		for await (const ev of stream) {
 			if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+				if (!first) first = Date.now() - t0;
+				chars += ev.delta.text.length;
 				yield ev.delta.text;
 			}
 		}
 		final = await stream.finalMessage();
 	} catch (e) {
-		if (signal?.aborted) return;
+		if (signal?.aborted) {
+			logInfo('ai', `${task} stream: cancelled after ${Date.now() - t0}ms`);
+			return;
+		}
+		logWarn('ai', `${task} stream: failed after ${Date.now() - t0}ms: ${describe(e)}`);
 		throw mapError(e);
 	}
+	logInfo(
+		'ai',
+		`${task} stream: done in ${Date.now() - t0}ms, first text ${first}ms, ${chars} chars, ${summary(final)}`
+	);
 	if (signal?.aborted) return;
 	if (final.stop_reason === 'refusal') throw new AiError('refusal');
 	if (final.stop_reason === 'max_tokens') throw new AiError('too-long');
@@ -143,7 +177,7 @@ export function createClaudeProvider({ apiKey, modelFor }: ClaudeProviderOptions
 		},
 		async complete<T = string>({ task, system, messages, schema }: CompleteOptions): Promise<T> {
 			const text = replyText(
-				await send(client, modelFor(task), MAX_TOKENS, system, messages, schema)
+				await send(client, modelFor(task), MAX_TOKENS, system, messages, schema, undefined, task)
 			);
 			if (!schema) return text as T;
 			let parsed: unknown;
@@ -171,7 +205,8 @@ export async function pingClaude(apiKey: string, model: AiModel): Promise<void> 
 		undefined,
 		[{ role: 'user', content: 'Hi' }],
 		undefined,
-		'low'
+		'low',
+		'key check'
 	);
 }
 
