@@ -1,9 +1,11 @@
 import { getRepos, exportDatabase, openDbFromBytes, openMainDb } from '../db/index';
 import { drive, googleAuth, googleConfig } from '../google/index';
 import { createSyncEngine, type SyncEngine } from './engine';
+import { syncAfterChanges } from './after-change';
 
 export * from './engine';
 export { mergeInto } from './merge';
+export * from './after-change';
 
 let engine: Promise<SyncEngine> | null = null;
 
@@ -45,6 +47,19 @@ export function startAutoSync(): () => void {
 	};
 	document.addEventListener('visibilitychange', onHidden);
 	window.addEventListener('online', requestSync);
+	let stopAfterChange: (() => void) | undefined;
+	let stopped = false;
+	void Promise.all([openMainDb(), getSyncEngine()]).then(
+		([db, e]) => {
+			if (stopped) return;
+			stopAfterChange = syncAfterChanges({
+				onWrite: (fn) => db.addWriteListener(fn),
+				engine: e,
+				canSync: () => googleAuth.status === 'connected'
+			});
+		},
+		() => {}
+	);
 	void googleConfig
 		.load()
 		.then(() => googleAuth.restore())
@@ -52,5 +67,7 @@ export function startAutoSync(): () => void {
 	return () => {
 		document.removeEventListener('visibilitychange', onHidden);
 		window.removeEventListener('online', requestSync);
+		stopped = true;
+		stopAfterChange?.();
 	};
 }

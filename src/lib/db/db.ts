@@ -42,10 +42,18 @@ export class Db implements SqlRunner {
 
 	/** Called after every write (run, exec, transaction). */
 	onWrite: (() => void) | null = null;
+	private writeListeners = new Set<() => void>();
+
+	/** Also called after every write; returns unsubscribe. */
+	addWriteListener(fn: () => void): () => void {
+		this.writeListeners.add(fn);
+		return () => this.writeListeners.delete(fn);
+	}
 
 	private wrote<T>(p: Promise<T>): Promise<T> {
 		return p.then((v) => {
 			this.onWrite?.();
+			for (const fn of this.writeListeners) fn();
 			return v;
 		});
 	}

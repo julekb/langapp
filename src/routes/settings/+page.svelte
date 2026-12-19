@@ -12,6 +12,7 @@
 		type DriveFolder
 	} from '#lib/google/index.js';
 	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
+	import { loadStorageFacts, storageStatus, type StorageStatus } from '#lib/storage/index.js';
 	import {
 		AI_MODELS,
 		AI_TASKS,
@@ -58,6 +59,12 @@
 	let repos = $state<Repos | null>(null);
 	let settings = $state<AppSettings>({ ...DEFAULT_SETTINGS });
 	let memoryOnly = $state(false);
+	let storage = $state<StorageStatus | null>(null);
+	const refreshStorage = () =>
+		loadStorageFacts().then(
+			(f) => (storage = storageStatus(f)),
+			() => {}
+		);
 	let loaded = $state(false);
 	let saveError = $state('');
 	let saved = $state(false);
@@ -143,7 +150,13 @@
 			() => {}
 		);
 		refreshFolder();
-		getSyncEngine().then((e) => (syncUnsubscribe = e.subscribe((s) => (syncStatus = s))));
+		getSyncEngine().then(
+			(e) =>
+				(syncUnsubscribe = e.subscribe((s) => {
+					syncStatus = s;
+					void refreshStorage();
+				}))
+		);
 		(async () => {
 			try {
 				repos = await getRepos();
@@ -608,6 +621,24 @@
 			<p class="warning" role="alert">
 				This browser is not keeping your data. Changes will be lost when you close the app.
 			</p>
+		{/if}
+		{#if storage}
+			<div class="rows" data-testid="storage-status">
+				<div class="row">
+					<span>Storage</span>
+					<span class="value" data-testid="storage-where">{storage.where}</span>
+				</div>
+				{#if storage.kept}
+					<div class="row">
+						<span>Kept</span>
+						<span class="value" data-testid="storage-kept">{storage.kept}</span>
+					</div>
+				{/if}
+				<div class="row">
+					<span>Drive backup</span>
+					<span class="value" data-testid="storage-drive">{storage.drive}</span>
+				</div>
+			</div>
 		{/if}
 		<p class="secondary">
 			<a href={resolve('/settings/data')}>Import, export and restore backups</a>

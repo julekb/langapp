@@ -75,6 +75,10 @@ The Talk tab is a tutor chat: pick a topic (Vocab, Grammar, Last class, Check-in
 
 Voice (`src/lib/speech/`): a mic button for one spoken message, spoken replies, and hands-free mode (listen, send, speak, repeat until Stop). Hands-free keeps the screen on with the Wake Lock API and needs the app open. Voice works best in Chrome (on Mac, install the app from Chrome). Speech recognition is off in Firefox and unreliable in iPhone Safari; the mic and hands-free buttons are hidden where the browser has no recognition. Voice options are in Settings, Voice.
 
+## Storage
+
+The database lives in OPFS, with a copy in IndexedDB for when OPFS can't open (seen on iOS), and memory only as a last resort. On start the app asks for persistent storage (`navigator.storage.persist()`). Settings, Data shows where data is, whether the browser keeps it, and the last Drive backup. Today warns when the app runs from memory or Drive hasn't synced for 3 days. Every change is pushed to Drive about 8 seconds later (`src/lib/sync/after-change.ts`), so Drive stays a full backup. On iPhone, Today nudges you to Add to Home Screen, because Safari can clear the data of sites that are not installed and not opened for 7 days. Code: `src/lib/storage/`.
+
 ## Deploy
 
 Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, unit tests, Playwright e2e, build, deploy to GitHub Pages). Pull requests run the same checks in `.github/workflows/ci.yml`. One-time: in the repo settings, Pages, set Source to GitHub Actions.

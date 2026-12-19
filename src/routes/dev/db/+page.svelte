@@ -22,6 +22,14 @@
 		await refresh();
 	}
 
+	/** For tests of the storage warning: pretend the last Drive sync was 4 days ago. */
+	async function oldSync() {
+		const { meta } = await getRepos();
+		await meta.set('sync_last_synced_at', String(Date.now() - 4 * 24 * 60 * 60 * 1000));
+		synced = true;
+	}
+	let synced = $state(false);
+
 	$effect(() => {
 		refresh();
 	});
@@ -34,6 +42,8 @@
 		<p role="alert">Database error: {error}</p>
 	{:else}
 		<p>Cards stored: <strong data-testid="count">{count ?? '…'}</strong></p>
+		<button type="button" onclick={oldSync}>Last sync 4 days ago</button>
+		{#if synced}<span data-testid="old-sync-done">Set</span>{/if}
 		<p data-testid="storage">
 			{#if memoryOnly === null}
 				Opening…

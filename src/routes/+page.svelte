@@ -4,6 +4,15 @@
 	import { loadSession } from '#lib/review/session.js';
 	import { readSettings, type AppSettings } from '#lib/settings/index.js';
 	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
+	import { isIOS } from '#lib/platform/index.js';
+	import {
+		installNudge,
+		isStandalone,
+		loadStorageFacts,
+		shouldNudgeInstall,
+		storageWarning,
+		type StorageWarning
+	} from '#lib/storage/index.js';
 	import {
 		conversationSub,
 		formatToday,
@@ -25,6 +34,19 @@
 	let now = $state(Date.now());
 	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
 	let notes = $state<NoteBlock | null>(null);
+	let warning = $state<StorageWarning | null>(null);
+	let nudge = $state(false);
+
+	const refreshWarning = () =>
+		loadStorageFacts().then(
+			(f) => (warning = storageWarning(f)),
+			() => {}
+		);
+
+	function dismissNudge() {
+		installNudge.dismiss();
+		nudge = false;
+	}
 
 	function syncText(s: SyncStatus): string {
 		switch (s.kind) {
@@ -67,6 +89,12 @@
 
 	$effect(() => {
 		load();
+		nudge = shouldNudgeInstall({
+			ios: isIOS(),
+			standalone: isStandalone(),
+			dismissedAt: installNudge.dismissedAt(),
+			now: Date.now()
+		});
 		let unsubscribe: (() => void) | undefined;
 		let last = '';
 		getSyncEngine().then((e) => {
@@ -74,6 +102,7 @@
 				syncStatus = s;
 				// A finished sync may have brought new cards or reviews.
 				if (s.kind === 'synced' && last === 'syncing') load();
+				if (s.kind !== 'syncing') void refreshWarning();
 				last = s.kind;
 			});
 		});
@@ -93,6 +122,22 @@
 	</header>
 
 	<h1 class="large-title">Today</h1>
+
+	{#if warning}
+		<p class="notice" role="alert" data-testid="storage-warning">
+			{warning.text}
+			{#if warning.kind !== 'memory'}<a href={resolve('/settings')}>Settings</a>{/if}
+		</p>
+	{/if}
+	{#if nudge}
+		<div class="notice" data-testid="home-screen-nudge">
+			<p>
+				Add Langapp to your Home Screen so Safari keeps your data: tap Share, then Add to Home
+				Screen.
+			</p>
+			<button type="button" onclick={dismissNudge}>Not now</button>
+		</div>
+	{/if}
 
 	{#if loading}
 		<p class="secondary">Loading…</p>
@@ -215,6 +260,20 @@
 </div>
 
 <style>
+	.notice {
+		margin: 8px 0 12px;
+		padding: 12px;
+		border-radius: 12px;
+		background: var(--soft);
+	}
+	.notice p {
+		margin: 0 0 8px;
+	}
+	.notice button {
+		min-height: 40px;
+		padding: 0 16px;
+		border-radius: 10px;
+	}
 	.top {
 		display: flex;
 		flex-direction: column;
