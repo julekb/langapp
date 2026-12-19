@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGoogleAuth, DRIVE_FILE_SCOPE } from './auth';
+import { createGoogleAuth, DRIVE_FILE_SCOPE, SILENT_TIMEOUT_MS } from './auth';
 import { isGoogleError } from './errors';
 import type { GisApi, GisTokenClientConfig } from './gis';
 
@@ -117,6 +117,34 @@ describe('google auth', () => {
 
 		const expired = setup({ connected: true, needsTap: true, saved: { token: 'x', expiresAt: 1 } });
 		expect(await expired.auth.restore()).toBe('needs-reconnect');
+	});
+
+	it('iOS: an expired token pauses sync at once, without a silent attempt', async () => {
+		const t = setup({ needsTap: true });
+		await t.auth.connect();
+		t.advance(3600_000);
+		await expect(t.auth.getToken()).rejects.toSatisfy((e) => isGoogleError(e, 'auth-needed'));
+		await expect(t.auth.refreshToken()).rejects.toSatisfy((e) => isGoogleError(e, 'auth-needed'));
+		expect(t.auth.status).toBe('needs-reconnect');
+		expect(t.requests).toHaveLength(1);
+		// One tap on Reconnect gets a new token.
+		expect(await t.auth.connect()).toBe('tok');
+		expect(t.auth.status).toBe('connected');
+	});
+
+	it('gives up on a silent request Google never answers', async () => {
+		vi.useFakeTimers();
+		try {
+			const t = setup({ connected: true });
+			t.setReply(() => {});
+			const p = t.auth.getToken();
+			const check = expect(p).rejects.toSatisfy((e) => isGoogleError(e, 'auth-needed'));
+			await vi.advanceTimersByTimeAsync(SILENT_TIMEOUT_MS + 10);
+			await check;
+			expect(t.auth.status).toBe('needs-reconnect');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('saves new tokens', async () => {

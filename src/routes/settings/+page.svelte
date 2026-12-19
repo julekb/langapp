@@ -131,7 +131,7 @@
 			case 'offline':
 				return 'Offline';
 			case 'needs-reconnect':
-				return 'Reconnect Google to sync';
+				return 'Paused. Changes are saved on this device';
 			case 'no-folder':
 				return 'Drive folder not found. Try again.';
 			case 'error':
@@ -481,10 +481,11 @@
 			<div class="row">
 				<button
 					type="button"
-					disabled={googleStatus !== 'connected' || syncStatus.kind === 'syncing'}
-					onclick={syncNow}
+					disabled={googleStatus === 'disconnected' || syncStatus.kind === 'syncing'}
+					onclick={googleStatus === 'needs-reconnect' ? connectGoogle : syncNow}
+					data-testid="sync-now"
 				>
-					Sync now
+					{googleStatus === 'needs-reconnect' ? 'Reconnect and sync' : 'Sync now'}
 				</button>
 			</div>
 		</div>

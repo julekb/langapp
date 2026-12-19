@@ -47,7 +47,9 @@ Sync stores `langapp.sqlite` in a `langapp` folder in your Drive. After Connect 
 4. Create an OAuth client (Web application) with authorized JavaScript origins `https://julekb.github.io` and `http://localhost:5173`. Copy the client ID.
 5. In the app: Settings, Google, paste the client ID, Save. Then Connect Google. Repeat on each device; they all use the same `langapp` folder.
 
-Staying signed in: the app remembers that you connected and your account email. On open, and whenever its 1-hour token expires, it asks Google for a new token silently (no popup). You only need to tap Connect Google again when Google requires interaction: iOS or Safari cleared site data or blocks third-party cookies, you were signed out of Google or revoked access, Google asks you to sign in again (for example every 7 days while the consent screen is in Testing), or you cleared the app's data. The app then shows "Reconnect" and one tap fixes it.
+Staying signed in: the app remembers that you connected and your account email, and keeps the 1-hour token across restarts. On Mac and other browsers it gets a new token silently when the old one expires. On iPhone, Safari blocks Google's cookies, so a silent refresh can't work: the app never blocks on it. Changes are saved on the device, a small "Sync paused · Reconnect" badge appears, and sync runs again on open (while the token is valid), on Reconnect and on Settings, Reconnect and sync. So expect at most one tap per session on iPhone. Silent requests that Google never answers give up after 20 seconds. You also need to tap Reconnect when you were signed out of Google, revoked access, or cleared the app's data.
+
+To end the 7-day sign-in limit, move the OAuth consent screen from Testing to **In production** in Google Cloud (OAuth consent screen, Publish app). With only the `drive.file` scope Google doesn't require verification for that; you may still see an "unverified app" warning on the Doc import prompt.
 
 Only Google accounts you added as test users can sign in while the consent screen is in Testing.
 
