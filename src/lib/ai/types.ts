@@ -1,4 +1,11 @@
-export const AI_TASKS = ['notesImport', 'writingExercise', 'writingCorrection'] as const;
+export const AI_TASKS = [
+	'notesImport',
+	'writingExercise',
+	'writingCorrection',
+	'conversation',
+	'conversationSummary',
+	'checkIn'
+] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
 export const AI_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
@@ -7,7 +14,10 @@ export type AiModel = (typeof AI_MODELS)[number];
 export const DEFAULT_MODELS: Record<AiTask, AiModel> = {
 	notesImport: 'claude-sonnet-5-5',
 	writingExercise: 'claude-haiku-5-5',
-	writingCorrection: 'claude-sonnet-5-5'
+	writingCorrection: 'claude-sonnet-5-5',
+	conversation: 'claude-haiku-5-5',
+	conversationSummary: 'claude-haiku-5-5',
+	checkIn: 'claude-haiku-5-5'
 };
 
 /** The model used by `testKey()`. */
@@ -35,7 +45,20 @@ export interface CompleteOptions {
 	schema?: JsonSchema;
 }
 
+export interface StreamOptions {
+	task: AiTask;
+	system: string;
+	messages: AiMessage[];
+	/** Aborting cancels the request; the stream then ends without an error. */
+	signal?: AbortSignal;
+}
+
+/** How many of the latest messages of a conversation are sent to the model. */
+export const MAX_HISTORY_MESSAGES = 30;
+
 export interface AiProvider {
 	/** Plain text, or parsed and validated JSON when `schema` is given. */
 	complete<T = string>(options: CompleteOptions): Promise<T>;
+	/** Text deltas of the reply. Throws `AiError` (also on refusal or cut-off, after the last delta). */
+	stream(options: StreamOptions): AsyncIterable<string>;
 }

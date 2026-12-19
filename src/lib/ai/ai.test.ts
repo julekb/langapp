@@ -18,6 +18,7 @@ import {
 	setProviderName,
 	testKey,
 	validateJson,
+	trimHistory,
 	type AiProvider
 } from './index';
 
@@ -146,7 +147,12 @@ describe('getAiProvider', () => {
 	});
 
 	it('returns a fake set for tests', async () => {
-		const fake: AiProvider = { complete: async () => 'fake' as never };
+		const fake: AiProvider = {
+			complete: async () => 'fake' as never,
+			stream: async function* () {
+				yield 'fake';
+			}
+		};
 		setAiProviderForTests(fake);
 		expect(await getAiProvider(repos)).toBe(fake);
 	});
@@ -246,5 +252,130 @@ describe('validateJson', () => {
 		expect(validateJson({ k: 'a', n: null }, s)).toEqual({ k: 'a', n: null });
 		expect(() => validateJson({ k: 'c' }, s)).toThrow(AiError);
 		expect(() => validateJson([], s)).toThrow(AiError);
+	});
+});
+
+describe('stream', () => {
+	const stream = vi.spyOn(Anthropic.Messages.prototype, 'stream');
+	const delta = (text: string) => ({
+		type: 'content_block_delta',
+		delta: { type: 'text_delta', text }
+	});
+	const fakeStream = (events: unknown[], stop_reason = 'end_turn', err?: unknown) =>
+		({
+			async *[Symbol.asyncIterator]() {
+				for (const e of events) yield e;
+				if (err) throw err;
+			},
+			finalMessage: async () => ({ stop_reason })
+		}) as never;
+	const run = async (p: AiProvider, signal?: AbortSignal) => {
+		const out: string[] = [];
+		for await (const d of p.stream({
+			task: 'conversation',
+			system: 'sys',
+			messages: [{ role: 'user', content: 'hi' }],
+			signal
+		}))
+			out.push(d);
+		return out;
+	};
+	beforeEach(() => stream.mockReset());
+
+	it('yields text deltas and sends model, cached system and signal', async () => {
+		stream.mockReturnValue(
+			fakeStream([{ type: 'message_start' }, delta('Ho'), delta('la'), { type: 'message_stop' }])
+		);
+		const p = await provider();
+		const ac = new AbortController();
+		expect(await run(p, ac.signal)).toEqual(['Ho', 'la']);
+		const [body, opts] = stream.mock.calls[0] as unknown as [
+			Record<string, unknown>,
+			{ signal: AbortSignal }
+		];
+		expect(body.model).toBe('claude-haiku-5-5');
+		expect(body.system).toEqual([
+			{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }
+		]);
+		expect(opts.signal).toBe(ac.signal);
+	});
+
+	it('ends quietly when aborted', async () => {
+		const ac = new AbortController();
+		stream.mockReturnValue(fakeStream([delta('a')], 'end_turn', new Anthropic.APIUserAbortError()));
+		const p = await provider();
+		const out: string[] = [];
+		for await (const d of p.stream({
+			task: 'conversation',
+			system: 's',
+			messages: [],
+			signal: ac.signal
+		})) {
+			out.push(d);
+			ac.abort();
+		}
+		expect(out).toEqual(['a']);
+		const ac2 = new AbortController();
+		ac2.abort();
+		stream.mockClear();
+		expect(await run(p, ac2.signal)).toEqual([]);
+		expect(stream).not.toHaveBeenCalled();
+	});
+
+	it('throws refusal and too-long after the deltas', async () => {
+		const p = await provider();
+		stream.mockReturnValue(fakeStream([delta('x')], 'refusal'));
+		await expect(run(p)).rejects.toMatchObject({ code: 'refusal' });
+		stream.mockReturnValue(fakeStream([delta('x')], 'max_tokens'));
+		await expect(run(p)).rejects.toMatchObject({ code: 'too-long' });
+	});
+
+	it.each([
+		['invalid-key', new Anthropic.AuthenticationError(401, {}, 'no', headers)],
+		['rate-limited', new Anthropic.RateLimitError(429, {}, 'slow', headers)],
+		['offline', new Anthropic.APIConnectionError({ message: 'x' })],
+		['unknown', new Error('boom')]
+	])('maps errors to %s', async (code, err) => {
+		stream.mockReturnValue(fakeStream([], 'end_turn', err));
+		const p = await provider();
+		await expect(run(p)).rejects.toMatchObject({ code });
+	});
+
+	it('sends only the last 30 messages, starting with a user message', async () => {
+		stream.mockReturnValue(fakeStream([delta('ok')]));
+		const p = await provider();
+		const messages = Array.from({ length: 40 }, (_, i) => ({
+			role: i % 2 === 0 ? ('user' as const) : ('assistant' as const),
+			content: String(i)
+		}));
+		for await (const _ of p.stream({ task: 'conversation', system: 's', messages })) void _;
+		const sent = (stream.mock.calls[0][0] as { messages: { content: string }[] }).messages;
+		expect(sent.map((m) => m.content)).toEqual(messages.slice(10).map((m) => m.content));
+	});
+});
+
+describe('trimHistory', () => {
+	const msgs = (roles: ('user' | 'assistant')[]) =>
+		roles.map((role, i) => ({ role, content: `${i}` }));
+	it('keeps short histories and drops a leading assistant message', () => {
+		expect(trimHistory(msgs(['user', 'assistant']))).toHaveLength(2);
+		expect(trimHistory(msgs(['assistant', 'user']))).toHaveLength(1);
+		expect(trimHistory([])).toEqual([]);
+	});
+	it('keeps the last 30', () => {
+		const all = msgs(Array.from({ length: 50 }, (_, i) => (i % 2 ? 'assistant' : 'user')));
+		const out = trimHistory(all);
+		expect(out.length).toBe(30);
+		expect(out[0].role).toBe('user');
+		expect(out.at(-1)).toBe(all.at(-1));
+	});
+});
+
+describe('new task defaults', () => {
+	it('defaults the conversation tasks to haiku', async () => {
+		for (const t of ['conversation', 'conversationSummary', 'checkIn'] as const) {
+			expect(DEFAULT_MODELS[t]).toBe('claude-haiku-5-5');
+			expect(await getModel(repos, t)).toBe('claude-haiku-5-5');
+		}
 	});
 });

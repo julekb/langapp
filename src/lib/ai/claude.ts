@@ -3,7 +3,14 @@ import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { AiError } from './errors';
 import { validateJson } from './validate';
-import { MAX_TOKENS, type AiModel, type AiProvider, type CompleteOptions } from './types';
+import {
+	MAX_TOKENS,
+	MAX_HISTORY_MESSAGES,
+	type AiModel,
+	type AiProvider,
+	type CompleteOptions,
+	type StreamOptions
+} from './types';
 
 export function mapError(e: unknown): AiError {
 	if (e instanceof AiError) return e;
@@ -82,9 +89,58 @@ function replyText(res: Anthropic.Message): string {
 	return res.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 }
 
+/** Streams text deltas. Prompt caching is requested on the system prompt. */
+async function* streamText(
+	client: Anthropic,
+	model: string,
+	{ system, messages, signal }: StreamOptions
+): AsyncGenerator<string> {
+	if (signal?.aborted) return;
+	let final: Anthropic.Message;
+	try {
+		const stream = client.messages.stream(
+			{
+				model,
+				max_tokens: MAX_TOKENS,
+				system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+				messages
+			},
+			{ signal }
+		);
+		for await (const ev of stream) {
+			if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+				yield ev.delta.text;
+			}
+		}
+		final = await stream.finalMessage();
+	} catch (e) {
+		if (signal?.aborted) return;
+		throw mapError(e);
+	}
+	if (signal?.aborted) return;
+	if (final.stop_reason === 'refusal') throw new AiError('refusal');
+	if (final.stop_reason === 'max_tokens') throw new AiError('too-long');
+}
+
+/** The last `MAX_HISTORY_MESSAGES` messages, starting with a user message (the API requires it). */
+export function trimHistory<T extends { role: 'user' | 'assistant' }>(
+	messages: T[],
+	max = MAX_HISTORY_MESSAGES
+): T[] {
+	const kept = messages.slice(-max);
+	const first = kept.findIndex((m) => m.role === 'user');
+	return first < 0 ? [] : kept.slice(first);
+}
+
 export function createClaudeProvider({ apiKey, modelFor }: ClaudeProviderOptions): AiProvider {
 	const client = createClient(apiKey);
 	return {
+		stream(options: StreamOptions) {
+			return streamText(client, modelFor(options.task), {
+				...options,
+				messages: trimHistory(options.messages)
+			});
+		},
 		async complete<T = string>({ task, system, messages, schema }: CompleteOptions): Promise<T> {
 			const text = replyText(
 				await send(client, modelFor(task), MAX_TOKENS, system, messages, schema)
