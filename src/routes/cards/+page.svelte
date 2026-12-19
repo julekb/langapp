@@ -66,6 +66,7 @@
 		<h1 class="large-title">Cards</h1>
 		<span class="actions">
 			<a class="add" href={resolve('/import')}>Import</a>
+			<a class="add" href={resolve('/notes/import')}>Import notes</a>
 			<a class="add" href={resolve('/cards/edit')}>Add card</a>
 		</span>
 	</div>
