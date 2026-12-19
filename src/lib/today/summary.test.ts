@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatToday, languageLabel, summarizeQueue } from './summary';
+import { conversationSub, formatToday, languageLabel, summarizeQueue } from './summary';
 
 describe('summarizeQueue', () => {
 	it('is done with no cards', () => {
@@ -33,5 +33,16 @@ describe('languageLabel', () => {
 
 	it('falls back to the code for an unknown language', () => {
 		expect(languageLabel('xx', 'A1')).toBe('xx · A1');
+	});
+});
+
+describe('conversationSub', () => {
+	it('invites practice when there are no conversations yet', () => {
+		expect(conversationSub(0)).toBe('Practice speaking');
+	});
+
+	it('counts past conversations', () => {
+		expect(conversationSub(1)).toBe('1 conversation');
+		expect(conversationSub(4)).toBe('4 conversations');
 	});
 });

@@ -38,3 +38,10 @@ const LANGUAGE_NAMES: Record<string, string> = {
 export function languageLabel(language: string, level: string): string {
 	return `${LANGUAGE_NAMES[language] ?? language} · ${level}`;
 }
+
+/** Secondary line for the Conversation row: "Practice speaking" or a count of past conversations. */
+export function conversationSub(count: number): string {
+	const safe = Math.max(0, Math.floor(count));
+	if (safe === 0) return 'Practice speaking';
+	return `${safe} ${safe === 1 ? 'conversation' : 'conversations'}`;
+}
