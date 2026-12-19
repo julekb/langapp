@@ -186,12 +186,39 @@ describe('api key', () => {
 });
 
 describe('testKey', () => {
-	it('is ok with a tiny Haiku call', async () => {
+	it('is ok with a small Haiku call that leaves room for thinking', async () => {
 		create.mockResolvedValue(reply('Hi'));
 		expect(await testKey(' sk-1 ')).toEqual({ ok: true });
-		const body = create.mock.calls[0][0] as { model: string; max_tokens: number };
+		const body = create.mock.calls[0][0] as {
+			model: string;
+			max_tokens: number;
+			output_config?: { effort?: string };
+		};
 		expect(body.model).toBe('claude-haiku-5-5');
-		expect(body.max_tokens).toBe(16);
+		// Thinking counts toward max_tokens; a tiny cap made every check fail.
+		expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
+		expect(body.output_config?.effort).toBe('low');
+	});
+
+	it('is ok when a working key gets a reply cut off at the cap', async () => {
+		create.mockResolvedValue({
+			content: [{ type: 'thinking', thinking: '' }],
+			stop_reason: 'max_tokens'
+		} as never);
+		expect(await testKey('sk-1')).toEqual({ ok: true });
+	});
+
+	it('shows the API message for other HTTP errors', async () => {
+		create.mockRejectedValue(
+			new Anthropic.BadRequestError(
+				400,
+				{ type: 'error', error: { type: 'invalid_request_error', message: 'model: bad' } },
+				'x',
+				headers
+			)
+		);
+		const r = await testKey('sk-1');
+		expect(!r.ok && r.error.message).toBe('AI request failed (400): model: bad');
 	});
 
 	it('returns the error instead of throwing', async () => {
