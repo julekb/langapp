@@ -21,15 +21,6 @@ export function summarizeQueue(count: number): TodaySummary {
 	};
 }
 
-/** "Friday 18 December" style date in the device locale. */
-export function formatToday(now: number, locale?: string): string {
-	return new Intl.DateTimeFormat(locale, {
-		weekday: 'long',
-		day: 'numeric',
-		month: 'long'
-	}).format(new Date(now));
-}
-
 const LANGUAGE_NAMES: Record<string, string> = {
 	'es-ES': 'Spanish'
 };
