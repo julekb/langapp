@@ -18,6 +18,8 @@ export const SYNC_TABLES: TableSpec[] = [
 	{ table: 'notes', key: 'id' },
 	{ table: 'topics', key: 'id' },
 	{ table: 'writing_attempts', key: 'id' },
+	{ table: 'conversations', key: 'id' },
+	{ table: 'conversation_messages', key: 'id' },
 	{ table: 'review_logs', key: 'id', appendOnly: true }
 ];
 

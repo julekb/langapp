@@ -125,6 +125,40 @@ export interface WritingAttempt {
 export type WritingAttemptInput = Pick<WritingAttempt, 'kind' | 'prompt' | 'answer'> &
 	Partial<Pick<WritingAttempt, 'feedback'>>;
 
+export type ConversationTopicKind = 'vocab' | 'grammar' | 'last_class' | 'checkin' | 'custom';
+
+export interface Conversation {
+	id: string;
+	topic_kind: ConversationTopicKind;
+	/** Topic id, note id or custom text; null when the kind needs none. */
+	topic_ref: string | null;
+	title: string;
+	/** Summary JSON set by finish; null until then. */
+	summary: unknown;
+	created_at: number;
+	updated_at: number;
+	deleted_at: number | null;
+}
+
+export type ConversationInput = Pick<Conversation, 'topic_kind'> &
+	Partial<Pick<Conversation, 'topic_ref' | 'title'>>;
+
+export interface ConversationMessage {
+	id: string;
+	conversation_id: string;
+	role: 'user' | 'assistant';
+	content: string;
+	via: 'text' | 'voice';
+	created_at: number;
+	updated_at: number;
+	deleted_at: number | null;
+}
+
+export type ConversationMessageInput = Pick<ConversationMessage, 'role' | 'content'> &
+	Partial<Pick<ConversationMessage, 'via'>>;
+
+export type ConversationWithMessages = Conversation & { messages: ConversationMessage[] };
+
 export interface SettingRow {
 	key: string;
 	value: unknown;

@@ -11,7 +11,9 @@ const DATA_TABLES = [
 	'settings',
 	'notes',
 	'topics',
-	'writing_attempts'
+	'writing_attempts',
+	'conversations',
+	'conversation_messages'
 ] as const;
 
 const SQLITE_MAGIC = 'SQLite format 3\0';

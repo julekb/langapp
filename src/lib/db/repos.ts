@@ -16,7 +16,12 @@ import type {
 	TopicInput,
 	TopicPatch,
 	WritingAttempt,
-	WritingAttemptInput
+	WritingAttemptInput,
+	Conversation,
+	ConversationInput,
+	ConversationMessage,
+	ConversationMessageInput,
+	ConversationWithMessages
 } from './types';
 
 export interface RepoOptions {
@@ -42,6 +47,12 @@ const toTopic = (row: TopicRow): Topic => ({
 const toAttempt = (row: AttemptRow): WritingAttempt => ({
 	...row,
 	feedback: JSON.parse(row.feedback)
+});
+
+type ConversationRow = Omit<Conversation, 'summary'> & { summary: string | null };
+const toConversation = (row: ConversationRow): Conversation => ({
+	...row,
+	summary: row.summary === null ? null : JSON.parse(row.summary)
 });
 
 function escapeLike(s: string): string {
@@ -505,7 +516,126 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 		}
 	};
 
-	return { cards, cardState, reviewLogs, settings, meta, notes, topics, writingAttempts };
+	const conversations = {
+		async create(
+			input: ConversationInput,
+			id: string = crypto.randomUUID()
+		): Promise<Conversation> {
+			const t = now();
+			const c: Conversation = {
+				id,
+				topic_kind: input.topic_kind,
+				topic_ref: input.topic_ref ?? null,
+				title: input.title ?? '',
+				summary: null,
+				created_at: t,
+				updated_at: t,
+				deleted_at: null
+			};
+			await db.run(
+				`INSERT INTO conversations (id, topic_kind, topic_ref, title, summary, created_at, updated_at, deleted_at)
+				 VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)`,
+				[id, c.topic_kind, c.topic_ref, c.title, t, t]
+			);
+			return c;
+		},
+
+		/** A live conversation with its live messages, oldest first. */
+		async get(id: string): Promise<ConversationWithMessages | null> {
+			const rows = await db.all<ConversationRow>(
+				'SELECT * FROM conversations WHERE id = ? AND deleted_at IS NULL',
+				[id]
+			);
+			if (!rows.length) return null;
+			return { ...toConversation(rows[0]), messages: await conversations.messages(id) };
+		},
+
+		async messages(id: string): Promise<ConversationMessage[]> {
+			return db.all<ConversationMessage>(
+				`SELECT * FROM conversation_messages WHERE conversation_id = ? AND deleted_at IS NULL
+				 ORDER BY created_at, rowid`,
+				[id]
+			);
+		},
+
+		/** Live conversations, newest first. */
+		async list(): Promise<Conversation[]> {
+			return (
+				await db.all<ConversationRow>(
+					'SELECT * FROM conversations WHERE deleted_at IS NULL ORDER BY created_at DESC, id'
+				)
+			).map(toConversation);
+		},
+
+		async rename(id: string, title: string): Promise<void> {
+			await db.run(
+				'UPDATE conversations SET title = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+				[title, now(), id]
+			);
+		},
+
+		/** Stores the summary JSON. */
+		async finish(id: string, summary: unknown): Promise<void> {
+			await db.run(
+				'UPDATE conversations SET summary = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+				[JSON.stringify(summary), now(), id]
+			);
+		},
+
+		/** Soft-deletes the conversation and its messages. */
+		async softDelete(id: string): Promise<void> {
+			const t = now();
+			await db.transaction(async (tx) => {
+				await tx.run(
+					'UPDATE conversations SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+					[t, t, id]
+				);
+				await tx.run(
+					'UPDATE conversation_messages SET deleted_at = ?, updated_at = ? WHERE conversation_id = ? AND deleted_at IS NULL',
+					[t, t, id]
+				);
+			});
+		},
+
+		async appendMessage(
+			conversationId: string,
+			input: ConversationMessageInput,
+			id: string = crypto.randomUUID()
+		): Promise<ConversationMessage> {
+			const t = now();
+			const m: ConversationMessage = {
+				id,
+				conversation_id: conversationId,
+				role: input.role,
+				content: input.content,
+				via: input.via ?? 'text',
+				created_at: t,
+				updated_at: t,
+				deleted_at: null
+			};
+			await db.transaction(async (tx) => {
+				await tx.run(
+					`INSERT INTO conversation_messages (id, conversation_id, role, content, via, created_at, updated_at, deleted_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+					[id, conversationId, m.role, m.content, m.via, t, t]
+				);
+				await tx.run('UPDATE conversations SET updated_at = ? WHERE id = ?', [t, conversationId]);
+			});
+			return m;
+		}
+	};
+
+	return {
+		cards,
+		cardState,
+		reviewLogs,
+		settings,
+		meta,
+		notes,
+		topics,
+		writingAttempts,
+		conversations
+	};
 }
 
 export type Repos = ReturnType<typeof createRepos>;
