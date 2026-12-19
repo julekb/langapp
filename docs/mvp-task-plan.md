@@ -97,11 +97,10 @@ Each task lists its goal, what to build and when it is done. Hand an agent the s
 **Goal:** an OAuth client the app can use to reach your Drive. Needs your Google account, so an agent can’t do it.
 
 - Create a Google Cloud project.
-- APIs & Services, Library: enable **Google Drive API** and **Google Picker API**.
+- APIs & Services, Library: enable **Google Drive API**.
 - OAuth consent screen: External, Testing mode, add your own Google account as a test user. Scope: `https://www.googleapis.com/auth/drive.file` (the app only sees files it creates or you pick).
 - Credentials, Create credentials, OAuth client ID, type Web application. Authorized JavaScript origins: `http://localhost:5173` and `https://julekb.github.io` (origin only, no `/langapp` path).
-- Credentials, Create credentials, API key. Restrict it: HTTP referrers `https://julekb.github.io/*` and `http://localhost:5173/*`, API restriction: Google Picker API.
-- Nothing goes into GitHub variables. In the app: Settings, Google, paste the client ID and API key, Save (stored in `local_meta` on that device). Then Connect Google and Choose folder.
+- Nothing goes into GitHub variables. In the app: Settings, Google, paste the client ID, Save (stored in `local_meta` on that device). Then Connect Google; the app finds or creates a `langapp` folder in Drive.
 
 **Done when:** the client ID exists and T10 can sign in with it.
 
@@ -222,7 +221,7 @@ Each task lists its goal, what to build and when it is done. Hand an agent the s
 - Load the Google Identity Services script; use `initTokenClient` with the `drive.file` scope and the client ID pasted in Settings (kept in `local_meta`).
 - First connect shows Google’s consent popup from a button tap. After that, request new tokens silently (`prompt: ''`) when the token is about to expire or a call returns 401; if that fails, show a Reconnect prompt instead of failing silently.
 - Keep the token in memory only. Remember in `local_meta` that the user connected, so the app knows to try silent auth on start.
-- Drive client using `fetch` against REST v3 in the folder the user picked (Google Picker, folder id kept in `local_meta`): find the file by name (`langapp.sqlite`), download bytes, create, update with multipart upload, and read metadata (`id`, `version`, `modifiedTime`).
+- Drive client using `fetch` against REST v3 in a `langapp` folder the app finds or creates (folder id kept in `local_meta`): find the file by name (`langapp.sqlite`), download bytes, create, update with multipart upload, and read metadata (`id`, `version`, `modifiedTime`).
 - Wrap errors in clear types: offline, auth needed, rate limited (retry with backoff), not found.
 
 **Done when:** unit tests cover the client with a mocked `fetch`; a manual check with your client ID uploads and downloads a test file.

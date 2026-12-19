@@ -3,15 +3,13 @@
 	import { resolve } from '$app/paths';
 	import { getRepos, isMemoryOnly, type Repos } from '#lib/db/index.js';
 	import {
-		getChosenFolder,
+		getDriveFolder,
 		googleAuth,
 		googleConfig,
 		looksLikeClientId,
-		googlePicker,
 		isGoogleError,
-		setChosenFolder,
 		type AuthStatus,
-		type PickedFolder
+		type DriveFolder
 	} from '#lib/google/index.js';
 	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
 	import pkg from '../../../package.json';
@@ -46,18 +44,25 @@
 	let googleStatus = $state<AuthStatus>(googleAuth.status);
 	let googleMessage = $state('');
 	let clientIdInput = $state('');
-	let apiKeyInput = $state('');
 	let hasClientId = $state(false);
-	let hasApiKey = $state(false);
 	let configMessage = $state('');
 
-	let folder = $state<PickedFolder | null>(null);
+	let folder = $state<DriveFolder | null>(null);
 
 	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
 	let syncUnsubscribe: (() => void) | undefined;
 
+	function refreshFolder() {
+		getDriveFolder().then(
+			(f) => (folder = f),
+			() => {}
+		);
+	}
+
 	function syncNow() {
-		void getSyncEngine().then((e) => e.sync());
+		void getSyncEngine()
+			.then((e) => e.sync())
+			.then(refreshFolder);
 	}
 
 	function syncLabel(s: SyncStatus): string {
@@ -73,7 +78,7 @@
 			case 'needs-reconnect':
 				return 'Reconnect Google to sync';
 			case 'no-folder':
-				return 'Choose a Drive folder to sync';
+				return 'Drive folder not found. Try again.';
 			case 'error':
 				return `Sync failed: ${s.message}`;
 		}
@@ -84,17 +89,12 @@
 		googleConfig.load().then(
 			(c) => {
 				clientIdInput = c.clientId;
-				apiKeyInput = c.apiKey;
 				hasClientId = !!c.clientId;
-				hasApiKey = !!c.apiKey;
 				void googleAuth.prepare();
 			},
 			() => {}
 		);
-		getChosenFolder().then(
-			(f) => (folder = f),
-			() => {}
-		);
+		refreshFolder();
 		getSyncEngine().then((e) => (syncUnsubscribe = e.subscribe((s) => (syncStatus = s))));
 		(async () => {
 			try {
@@ -134,9 +134,8 @@
 			return;
 		}
 		try {
-			const c = await googleConfig.save({ clientId, apiKey: apiKeyInput });
+			const c = await googleConfig.save({ clientId });
 			hasClientId = !!c.clientId;
-			hasApiKey = !!c.apiKey;
 			configMessage = 'Saved.';
 			void googleAuth.prepare();
 		} catch (e) {
@@ -153,37 +152,17 @@
 			return;
 		}
 		googleAuth.connect().then(
-			() => (googleMessage = 'Connected to Google.'),
+			() => {
+				googleMessage = 'Connected to Google.';
+				// Finds or creates the "langapp" folder in Drive, then syncs.
+				syncNow();
+			},
 			(e) => {
 				googleMessage = isGoogleError(e, 'offline')
 					? 'You seem to be offline. Try again when you are connected.'
 					: 'Google sign-in did not finish. Try again.';
 			}
 		);
-	}
-
-	// Same rule: the token is cached after connecting, so this does not await
-	// anything slow before the picker opens.
-	function chooseFolder() {
-		googleMessage = '';
-		if (!googlePicker.configured) {
-			googleMessage = 'Paste your Google client ID and API key in Settings';
-			return;
-		}
-		googlePicker
-			.choose()
-			.then(async (picked) => {
-				if (!picked) return;
-				await setChosenFolder(picked);
-				folder = picked;
-				googleMessage = `Using folder "${picked.name}".`;
-				syncNow();
-			})
-			.catch((e) => {
-				googleMessage = isGoogleError(e, 'offline')
-					? 'You seem to be offline. Try again when you are connected.'
-					: 'Could not open the folder picker. Try again.';
-			});
 	}
 
 	async function disconnectGoogle() {
@@ -301,18 +280,6 @@
 					bind:value={clientIdInput}
 				/>
 			</div>
-			<div class="field">
-				<label for="google-api-key">Picker API key</label>
-				<input
-					id="google-api-key"
-					type="text"
-					autocomplete="off"
-					autocapitalize="none"
-					spellcheck="false"
-					placeholder="AIza…"
-					bind:value={apiKeyInput}
-				/>
-			</div>
 			<div class="row">
 				<button type="button" onclick={saveGoogleConfig}>Save</button>
 			</div>
@@ -321,8 +288,6 @@
 			<p class="secondary" role="status">{configMessage}</p>
 		{:else if !hasClientId}
 			<p class="secondary">Paste your Google client ID to connect.</p>
-		{:else if !hasApiKey}
-			<p class="secondary">Add the API key to choose a Drive folder.</p>
 		{/if}
 		<div class="rows">
 			<div class="row">
@@ -345,12 +310,9 @@
 		<div class="rows">
 			<div class="row">
 				<span>Drive folder</span>
-				<span class="value" data-testid="drive-folder">{folder ? folder.name : 'Not chosen'}</span>
-			</div>
-			<div class="row">
-				<button type="button" disabled={googleStatus !== 'connected'} onclick={chooseFolder}>
-					{folder ? 'Change folder' : 'Choose folder'}
-				</button>
+				<span class="value" data-testid="drive-folder">
+					{folder ? folder.name : 'Created when you connect'}
+				</span>
 			</div>
 		</div>
 		<div class="rows">
@@ -361,7 +323,7 @@
 			<div class="row">
 				<button
 					type="button"
-					disabled={googleStatus !== 'connected' || !folder || syncStatus.kind === 'syncing'}
+					disabled={googleStatus !== 'connected' || syncStatus.kind === 'syncing'}
 					onclick={syncNow}
 				>
 					Sync now

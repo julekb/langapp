@@ -1,7 +1,7 @@
 import { GoogleError } from './errors';
 import type { GisApi, GisTokenClient, GisTokenResponse } from './gis';
 
-/** Only files the app creates or the user picks (Picker). */
+/** Only files the app creates. */
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 

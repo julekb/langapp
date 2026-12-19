@@ -24,7 +24,7 @@
 			case 'needs-reconnect':
 				return 'Reconnect Google in Settings';
 			case 'no-folder':
-				return 'Choose a Drive folder in Settings';
+				return 'Drive folder not found. Try again in Settings';
 			case 'error':
 				return 'Sync failed';
 			default:

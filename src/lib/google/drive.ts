@@ -1,6 +1,8 @@
 import { GoogleError } from './errors';
 
 export const DRIVE_FILE_NAME = 'langapp.sqlite';
+export const DRIVE_FOLDER_NAME = 'langapp';
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const FIELDS = 'id,version,modifiedTime';
@@ -21,7 +23,7 @@ export interface DriveClientOptions {
 	/** Retries after the first attempt when rate limited. */
 	maxRetries?: number;
 	fileName?: string;
-	/** The Drive folder the user picked, or null when none is chosen yet. */
+	/** The Drive folder that holds the data file, or null when there is none yet. */
 	getFolderId: () => string | null | Promise<string | null>;
 }
 
@@ -73,11 +75,34 @@ export function createDriveClient(options: DriveClientOptions) {
 
 	async function folder(): Promise<string> {
 		const id = await options.getFolderId();
-		if (!id) throw new GoogleError('no-folder', 'No Drive folder chosen');
+		if (!id) throw new GoogleError('no-folder', 'No Drive folder yet');
 		return id;
 	}
 
-	/** Finds the data file in the chosen folder, or null. */
+	/**
+	 * Finds the app's folder (oldest first, so every device picks the same one)
+	 * or creates it. With the drive.file scope we only see folders this app made.
+	 */
+	async function ensureFolder(name = DRIVE_FOLDER_NAME): Promise<{ id: string; name: string }> {
+		const params = new URLSearchParams({
+			q: `name = '${name.replace(/['\\]/g, '\\$&')}' and mimeType = '${FOLDER_MIME}' and trashed = false`,
+			fields: 'files(id,name)',
+			orderBy: 'createdTime',
+			pageSize: '1'
+		});
+		const res = await send(`${API}/files?${params}`);
+		const body = (await res.json()) as { files?: { id: string; name: string }[] };
+		const found = body.files?.[0];
+		if (found) return found;
+		const created = await send(`${API}/files?fields=id,name`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ name, mimeType: FOLDER_MIME })
+		});
+		return (await created.json()) as { id: string; name: string };
+	}
+
+	/** Finds the data file in the app's folder, or null. */
 	async function find(): Promise<DriveFileMeta | null> {
 		const parent = await folder();
 		const params = new URLSearchParams({
@@ -124,7 +149,7 @@ export function createDriveClient(options: DriveClientOptions) {
 		return body.user?.emailAddress ?? null;
 	}
 
-	return { getUserEmail, find, getMetadata, download, create, update };
+	return { getUserEmail, ensureFolder, find, getMetadata, download, create, update };
 }
 
 export type DriveClient = ReturnType<typeof createDriveClient>;
