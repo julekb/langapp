@@ -1,3 +1,4 @@
+import { logError, logInfo } from '../debug/log';
 import { Db, type Backend } from './db';
 import { migrate } from './migrations';
 import type { OpenMainResult, WorkerRequest, WorkerResponse } from './protocol';
@@ -17,10 +18,14 @@ export class WorkerClient {
 			if (!p) return;
 			this.pending.delete(res.id);
 			if (res.ok) p.resolve(res.result as never);
-			else p.reject(new Error(res.error));
+			else {
+				logError('db', 'Worker request failed:', res.error);
+				p.reject(new Error(res.error));
+			}
 		};
 		worker.onerror = (event) => {
 			const err = new Error(event.message || 'Database worker failed');
+			logError('db', err.message);
 			for (const p of this.pending.values()) p.reject(err);
 			this.pending.clear();
 		};
@@ -66,11 +71,15 @@ export function openMainDb(): Promise<Db> {
 		const client = await getClient();
 		const info = await client.request<OpenMainResult>({ op: 'openMain' });
 		const db = new Db(client.backend(info.handle), info.mode, info.fallbackReason);
+		logInfo('db', `Opened: ${info.mode}${info.fallbackReason ? ` (${info.fallbackReason})` : ''}`);
 		await migrate(db);
 		return db;
 	})();
 	// A failed open can be retried by the next caller.
-	mainPromise.catch(() => (mainPromise = null));
+	mainPromise.catch((e) => {
+		logError('db', 'Open failed:', e);
+		mainPromise = null;
+	});
 	return mainPromise;
 }
 

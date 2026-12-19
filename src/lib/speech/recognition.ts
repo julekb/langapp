@@ -1,4 +1,5 @@
 /** Speech recognition through SpeechRecognition / webkitSpeechRecognition. */
+import { logWarn } from '../debug/log';
 
 interface RecognitionResultLike {
 	0: { transcript: string };
@@ -65,7 +66,10 @@ export function listenOnce(options: ListenOptions): Listener | null {
 			options.onResult(text);
 		}
 	};
-	rec.onerror = (e) => options.onError(e.error);
+	rec.onerror = (e) => {
+		logWarn('speech', `Recognition error: ${e.error}`);
+		options.onError(e.error);
+	};
 	rec.onend = () => {
 		if (!got) options.onError('no-speech');
 		options.onEnd();

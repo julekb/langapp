@@ -1,3 +1,5 @@
+import { describe, logWarn } from '../debug/log';
+
 export type AiErrorCode =
 	| 'no-key'
 	| 'invalid-key'
@@ -29,6 +31,10 @@ export class AiError extends Error {
 		this.name = 'AiError';
 		this.code = code;
 		this.cause = cause;
+		logWarn(
+			'ai',
+			`${code}: ${this.message}${cause !== undefined ? ` (cause: ${describe(cause)})` : ''}`
+		);
 	}
 }
 

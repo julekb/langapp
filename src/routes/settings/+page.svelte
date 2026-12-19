@@ -585,6 +585,9 @@
 				<span class="value">{pkg.version}</span>
 			</div>
 		</div>
+		<p class="secondary">
+			<a href={resolve('/settings/debug')}>Debug log</a> (copy it to report a problem)
+		</p>
 	</section>
 </div>
 
