@@ -57,7 +57,7 @@
 			: hfState === 'thinking'
 				? 'Thinking'
 				: hfState === 'tap'
-					? 'Your turn'
+					? "Didn't catch that"
 					: 'Speaking'
 	);
 

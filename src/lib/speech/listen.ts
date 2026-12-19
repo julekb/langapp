@@ -52,7 +52,7 @@ export interface ListenOpts {
 	 * session leaves every later session deaf (WebKit bug 321436). Defaults to true on iOS.
 	 */
 	gentle?: boolean;
-	/** Without gentle: give up after this many ms when nothing is heard (default 10000). */
+	/** Give up after this many ms when nothing is heard (default 10000). */
 	noSpeechMs?: number;
 }
 
@@ -189,6 +189,7 @@ export const AUDIO_START_TIMEOUT_MS = 6000;
 function listenGentle(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 	const id = ++sessionCount;
 	const silenceMs = opts.silenceMs ?? 2000;
+	const noSpeechMs = opts.noSpeechMs ?? 10_000;
 	const t0 = Date.now();
 	const say = (level: 'info' | 'warn', msg: string) =>
 		log(level, 'speech', `#${id} +${Date.now() - t0}ms ${msg}`);
@@ -230,12 +231,17 @@ function listenGentle(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 	rec.onaudiostart = () => {
 		clearTimeout(watchdog);
 		say('info', 'audio started');
+		// A deaf session (common on iOS) shows no error: stop waiting if no words come.
+		watchdog = setTimeout(() => {
+			if (!text) settle({ ok: false, error: 'no-speech' }, `no words in ${noSpeechMs}ms`);
+		}, noSpeechMs);
 	};
 	rec.onspeechstart = () => say('info', 'speech started');
 	rec.onspeechend = () => say('info', 'speech ended');
 	rec.onresult = (e) => {
 		const r = textOf(e, 0);
 		if (!r.text) return;
+		clearTimeout(watchdog);
 		if (!text) say('info', 'first words heard');
 		text = r.text;
 		opts.onInterim?.(text);

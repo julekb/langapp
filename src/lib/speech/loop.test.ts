@@ -277,25 +277,30 @@ describe('createHandsFree', () => {
 		hf.stop();
 	});
 
-	it('waits for a tap before each listen in tap mode', async () => {
-		const outcomes: ListenOutcome[] = [{ ok: true, text: 'hola' }];
+	it('listens on its own and falls back to a tap after a miss', async () => {
+		const outcomes: ListenOutcome[] = [
+			{ ok: true, text: 'hola' },
+			{ ok: false, error: 'no-speech' },
+			{ ok: true, text: 'bien' }
+		];
 		const listenFn = vi.fn(() => handle(outcomes.shift() ?? 'hang'));
 		const spoken: string[] = [];
 		const hf = createHandsFree({
 			listen: listenFn,
-			respond: async () => 'qué tal',
+			respond: async (t) => `re:${t}`,
 			speak: async (t) => void spoken.push(t),
 			tapToListen: true
 		});
 		hf.start();
-		// The start tap itself begins the first listen.
-		expect(listenFn).toHaveBeenCalledTimes(1);
+		// After the reply it listens on its own; that hears nothing, so it waits for a tap.
 		await vi.waitFor(() => expect(hf.state()).toBe('tap'));
-		expect(spoken).toEqual(['qué tal']);
-		expect(listenFn).toHaveBeenCalledTimes(1);
-		hf.talk();
 		expect(listenFn).toHaveBeenCalledTimes(2);
-		expect(hf.state()).toBe('listening');
+		expect(spoken).toEqual(['re:hola']);
+		hf.talk();
+		expect(listenFn).toHaveBeenCalledTimes(3);
+		await vi.waitFor(() => expect(spoken).toEqual(['re:hola', 're:bien']));
+		// After a good turn it tries on its own again.
+		await vi.waitFor(() => expect(listenFn).toHaveBeenCalledTimes(4));
 		hf.stop();
 	});
 

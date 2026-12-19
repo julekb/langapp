@@ -8,6 +8,8 @@ export type HandsFreeState = 'idle' | 'tap' | 'listening' | 'thinking' | 'speaki
 const FATAL = new Set(['not-allowed', 'service-not-allowed', 'unsupported', 'muted']);
 /** Stop after this many failed listens in a row (other than no-speech). */
 export const MAX_FAILURES = 3;
+/** In tap-fallback mode, stop listening on our own after this many misses in a row. */
+export const MAX_AUTO_MISSES = 2;
 
 export interface HandsFreeDeps {
 	listen: ListenFn;
@@ -17,7 +19,7 @@ export interface HandsFreeDeps {
 	onError?: (error: string) => void;
 	/** Pause between failed listens that are not no-speech, so a broken mic cannot spin (ms). */
 	retryDelayMs?: number;
-	/** Wait for talk() (a tap) before each listen, except one that start() can begin at once. */
+	/** Listen on our own, but fall back to waiting for talk() (a tap) after a listen hears nothing. */
 	tapToListen?: boolean;
 }
 
@@ -69,13 +71,19 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 		// start() runs inside the user's tap: the first listen can begin right away, unless
 		// something is read aloud first.
 		let inTap = !first?.trim();
+		// Tap fallback: listen on our own, and ask for a tap only after that fails (iOS often
+		// doesn't hear a listen that no tap started). Give up on our own after repeated misses.
+		let needTap = false;
+		let autoMisses = 0;
 		if (first?.trim()) await say(first);
 		while (alive()) {
-			if (deps.tapToListen && !inTap) {
+			let byTap = inTap;
+			if (deps.tapToListen && needTap && !inTap) {
 				set('tap');
 				handle = await new Promise<ListenHandle | null>((r) => (tapResolve = r));
 				tapResolve = null;
 				if (!alive()) return;
+				byTap = true;
 			} else {
 				set('listening');
 				handle = startListen();
@@ -93,6 +101,12 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 					deps.onError?.(out.error);
 					break;
 				}
+				if (deps.tapToListen && !byTap) {
+					// Heard nothing on our own: let a tap start the next one.
+					autoMisses++;
+					needTap = true;
+					continue;
+				}
 				if (out.error !== 'no-speech') {
 					deps.onError?.(out.error);
 					if (++failures >= MAX_FAILURES) {
@@ -104,6 +118,9 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 				continue;
 			}
 			failures = 0;
+			if (!byTap) autoMisses = 0;
+			// After a reply, try listening on our own again unless that keeps failing.
+			needTap = autoMisses >= MAX_AUTO_MISSES;
 			set('thinking');
 			let reply: string;
 			try {
