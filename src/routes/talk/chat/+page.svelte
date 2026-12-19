@@ -2,9 +2,13 @@
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import ConversationSummary from '#lib/components/talk/ConversationSummary.svelte';
 	import {
 		describeTalkError,
+		finishAndSummarize,
 		getConversation,
+		readSummary,
+		type ConversationSummary as Summary,
 		sendUserMessage,
 		streamReply,
 		type TalkErrorInfo
@@ -28,6 +32,9 @@
 	let controller: AbortController | null = null;
 	let log: HTMLElement | undefined = $state();
 	let loadedId: string | null = null;
+	let summary = $state<Summary | null>(null);
+	let finishing = $state(false);
+	let finishFailed = false;
 
 	async function scrollDown() {
 		await tick();
@@ -42,6 +49,7 @@
 			return;
 		}
 		title = conv.title;
+		summary = readSummary(conv.summary);
 		bubbles = conv.messages.map((m) => ({ id: m.id, role: m.role, content: m.content }));
 		loaded = true;
 		await scrollDown();
@@ -65,6 +73,7 @@
 	async function reply(convId: string) {
 		busy = true;
 		streaming = '';
+		finishFailed = false;
 		error = null;
 		controller = new AbortController();
 		try {
@@ -108,7 +117,23 @@
 
 	/** Retries the tutor's reply after an error (the last message is the learner's, or none). */
 	function retry() {
-		if (id && !busy) reply(id);
+		if (finishFailed) finish();
+		else if (id && !busy) reply(id);
+	}
+
+	async function finish() {
+		if (!id || busy || finishing) return;
+		finishing = true;
+		finishFailed = false;
+		error = null;
+		try {
+			summary = await finishAndSummarize(id);
+		} catch (e) {
+			finishFailed = true;
+			error = describeTalkError(e);
+		} finally {
+			finishing = false;
+		}
 	}
 
 	function stop() {
@@ -148,34 +173,50 @@
 			<p class="error" role="alert" data-testid="error">
 				{error.message}
 				{#if error.settings}<a href={resolve('/settings')}>Open Settings</a>{/if}
-				{#if !error.settings && !busy}<button type="button" class="retry" onclick={retry}>
+				{#if !error.settings && !busy && !finishing}<button
+						type="button"
+						class="retry"
+						onclick={retry}
+					>
 						Try again
 					</button>{/if}
 			</p>
 		{/if}
 
-		<form
-			class="composer"
-			onsubmit={(e) => {
-				e.preventDefault();
-				send();
-			}}
-		>
-			<textarea
-				rows="1"
-				bind:value={input}
-				onkeydown={onKey}
-				aria-label="Your message"
-				placeholder="Write in Spanish"
-				data-testid="message"></textarea>
-			{#if busy}
-				<button type="button" onclick={stop} data-testid="stop">Stop</button>
-			{:else}
-				<button type="submit" class="primary" disabled={!input.trim()} data-testid="send">
-					Send
+		{#if summary}
+			<ConversationSummary {summary} {title} />
+		{:else}
+			<form
+				class="composer"
+				onsubmit={(e) => {
+					e.preventDefault();
+					send();
+				}}
+			>
+				<textarea
+					rows="1"
+					bind:value={input}
+					onkeydown={onKey}
+					aria-label="Your message"
+					placeholder="Write in Spanish"
+					data-testid="message"></textarea>
+				{#if busy}
+					<button type="button" onclick={stop} data-testid="stop">Stop</button>
+				{:else}
+					<button type="submit" class="primary" disabled={!input.trim()} data-testid="send">
+						Send
+					</button>
+				{/if}
+				<button
+					type="button"
+					onclick={finish}
+					disabled={busy || finishing || bubbles.length === 0}
+					data-testid="finish"
+				>
+					{finishing ? 'Finishing...' : 'Finish'}
 				</button>
-			{/if}
-		</form>
+			</form>
+		{/if}
 	{/if}
 </div>
 
