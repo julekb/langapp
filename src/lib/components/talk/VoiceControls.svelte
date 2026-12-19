@@ -15,6 +15,7 @@
 		type HandsFreeState,
 		type ListenHandle
 	} from '#lib/speech/index.js';
+	import { isIOS } from '#lib/platform/index.js';
 
 	interface Props {
 		/** The tutor's latest finished reply (a new `id` means a new reply to speak). */
@@ -49,12 +50,15 @@
 	let fullySpoken: string | null = null;
 	let destroyed = false;
 
-	/** Said before listening on iPhone when nothing was just spoken (see listen.ts). */
-	const cueFor = (l: string) => (l.startsWith('es') ? '¿Sí?' : 'Yes?');
-
 	const handsFreeOn = $derived(hfState !== 'idle');
 	const statusLabel = $derived(
-		hfState === 'listening' ? 'Listening' : hfState === 'thinking' ? 'Thinking' : 'Speaking'
+		hfState === 'listening'
+			? 'Listening'
+			: hfState === 'thinking'
+				? 'Thinking'
+				: hfState === 'tap'
+					? 'Your turn'
+					: 'Speaking'
 	);
 
 	onMount(async () => {
@@ -110,7 +114,7 @@
 		note = '';
 		interim = '';
 		micListening = true;
-		micHandle = listen({ lang, silenceMs, cue: cueFor(lang), onInterim: (t) => (interim = t) });
+		micHandle = listen({ lang, silenceMs, onInterim: (t) => (interim = t) });
 		const h = micHandle;
 		void h.done.then((out) => {
 			if (micHandle !== h) return;
@@ -128,7 +132,9 @@
 		note = '';
 		interim = '';
 		const loop = createHandsFree({
-			listen: makeListen({ lang, silenceMs, cue: cueFor(lang) }),
+			listen: makeListen({ lang, silenceMs }),
+			// iPhone only hears listens started from a tap, so each turn waits for one.
+			tapToListen: isIOS(),
 			speak: async (text, signal) => {
 				if (voice) await speakText(text, { voice, rate, signal });
 			},
@@ -187,6 +193,11 @@
 			<div class="hf" data-testid="hf-panel">
 				<p class="status" role="status" data-testid="hf-status">{statusLabel}</p>
 				<p class="interim secondary" data-testid="hf-interim">{interim}</p>
+				{#if hfState === 'tap'}
+					<button type="button" class="big talk" onclick={() => hf?.talk()} data-testid="hf-talk">
+						Tap to talk
+					</button>
+				{/if}
 				<button type="button" class="big" onclick={stopHandsFree} data-testid="hf-stop">
 					Stop
 				</button>
@@ -256,6 +267,11 @@
 		margin: 0;
 		min-height: 1.4em;
 		text-align: center;
+	}
+	.talk {
+		min-height: 80px;
+		margin-bottom: 12px;
+		font-size: 20px;
 	}
 	.big {
 		width: 100%;
