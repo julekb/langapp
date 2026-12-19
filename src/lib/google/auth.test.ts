@@ -3,7 +3,7 @@ import { createGoogleAuth, DRIVE_FILE_SCOPE } from './auth';
 import { isGoogleError } from './errors';
 import type { GisApi, GisTokenClientConfig } from './gis';
 
-function setup({ connected = false, clientId = 'cid' } = {}) {
+function setup({ connected = false, clientId = 'cid', needsTap = false } = {}) {
 	let config!: GisTokenClientConfig;
 	const requests: { prompt?: string }[] = [];
 	const revoke = vi.fn();
@@ -32,7 +32,8 @@ function setup({ connected = false, clientId = 'cid' } = {}) {
 		clientId,
 		flag: { get: () => flag, set: (v) => void (flag = v) },
 		loadGis: async () => gis,
-		now: () => time
+		now: () => time,
+		needsTapForToken: () => needsTap
 	});
 	return {
 		auth,
@@ -88,6 +89,12 @@ describe('google auth', () => {
 		const before = setup({ connected: true });
 		expect(await before.auth.restore()).toBe('connected');
 		expect(before.requests[0].prompt).toBe('none');
+	});
+
+	it('restore() skips the silent attempt where a tap is needed (iOS)', async () => {
+		const t = setup({ connected: true, needsTap: true });
+		expect(await t.auth.restore()).toBe('needs-reconnect');
+		expect(t.requests).toHaveLength(0);
 	});
 
 	it('moves to needs-reconnect when silent auth fails', async () => {

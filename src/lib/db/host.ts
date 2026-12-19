@@ -24,7 +24,7 @@ export class SqliteHost {
 		if (options.persist !== false) {
 			// The pool can be briefly locked by an app instance that is still closing (seen on iOS),
 			// so try a few times before falling back to memory.
-			const delays = options.retryDelaysMs ?? [300, 1000, 2500];
+			const delays = options.retryDelaysMs ?? [250, 750];
 			const failures: string[] = [];
 			for (let attempt = 0; attempt <= delays.length; attempt++) {
 				try {

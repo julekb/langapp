@@ -1,4 +1,5 @@
 /** Text-to-speech through the browser's speechSynthesis. */
+import { markOutputEnded } from './audio-gap';
 
 function synth(): SpeechSynthesis | null {
 	return typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
@@ -52,11 +53,18 @@ export function speak(text: string, voice: SpeechSynthesisVoice, onEnd?: () => v
 	const u = new SpeechSynthesisUtterance(text);
 	u.voice = voice;
 	u.lang = voice.lang;
-	u.onend = () => onEnd?.();
-	u.onerror = () => onEnd?.();
+	u.onend = () => {
+		markOutputEnded();
+		onEnd?.();
+	};
+	u.onerror = () => {
+		markOutputEnded();
+		onEnd?.();
+	};
 	s.speak(u);
 }
 
 export function stopSpeaking(): void {
 	synth()?.cancel();
+	markOutputEnded();
 }

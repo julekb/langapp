@@ -1,5 +1,7 @@
 /** Listening with interim results and a silence timeout. */
 import { log } from '../debug/log';
+import { isIOS } from '../platform/index';
+import { waitForQuietOutput, waitForVisible } from './audio-gap';
 
 interface AlternativeLike {
 	transcript: string;
@@ -36,14 +38,7 @@ function ctor(): Ctor | null {
 	return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/** iPhone and iPad (iPadOS reports itself as a Mac with touch). */
-export function isIOS(): boolean {
-	if (typeof navigator === 'undefined') return false;
-	const ua = navigator.userAgent ?? '';
-	return (
-		/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1)
-	);
-}
+export { isIOS };
 
 export type ListenOutcome = { ok: true; text: string } | { ok: false; error: string };
 
@@ -73,10 +68,6 @@ export interface ListenHandle {
 /** A function that starts listening; returns null when unsupported. Injected into the loop. */
 export type ListenFn = (onInterim?: (text: string) => void) => ListenHandle | null;
 
-/** Resolves when the last session the browser is still running has ended. */
-let running: Promise<void> | null = null;
-/** How long to wait for a previous gentle session to end before starting anyway. */
-export const PREVIOUS_SESSION_WAIT_MS = 6000;
 let sessionCount = 0;
 
 /**
@@ -104,8 +95,6 @@ export function listen(opts: ListenOpts): ListenHandle {
 	let text = '';
 	let error: string | null = null;
 	let rec: RecLike | null = null;
-	let ended!: () => void;
-	const endedPromise = new Promise<void>((r) => (ended = r));
 
 	const settle = (o: ListenOutcome, why: string) => {
 		if (settled) return;
@@ -134,10 +123,7 @@ export function listen(opts: ListenOpts): ListenHandle {
 	};
 
 	function begin() {
-		if (settled) {
-			ended();
-			return;
-		}
+		if (settled) return;
 		const r = new Ctor!();
 		rec = r;
 		r.lang = opts.lang;
@@ -164,15 +150,19 @@ export function listen(opts: ListenOpts): ListenHandle {
 			else arm(silenceMs, `silence ${silenceMs}ms`);
 		};
 		r.onerror = (e) => {
-			error = e.error;
+			// iOS reports a muted microphone as audio-capture "Source is muted".
+			const code =
+				e.error === 'audio-capture' && /muted/i.test(e.message ?? '') ? 'muted' : e.error;
+			error ??= code;
 			say(
 				e.error === 'no-speech' || e.error === 'aborted' ? 'info' : 'warn',
 				`error: ${e.error}${e.message ? ` (${e.message})` : ''}`
 			);
+			// Don't wait for onend: Safari sometimes never sends it after an error.
+			if (!text) settle({ ok: false, error: code }, 'browser error');
 		};
 		r.onend = () => {
 			say('info', 'ended');
-			ended();
 			if (error && !text) settle({ ok: false, error }, 'browser error');
 			else if (text) settle({ ok: true, text }, 'session ended');
 			else settle({ ok: false, error: 'no-speech' }, 'nothing heard');
@@ -183,18 +173,21 @@ export function listen(opts: ListenOpts): ListenHandle {
 			if (!gentle) arm(noSpeechMs, `nothing heard in ${noSpeechMs}ms`);
 		} catch (e) {
 			say('warn', `start() threw: ${e instanceof Error ? e.message : String(e)}`);
-			ended();
 			settle({ ok: false, error: 'failed' }, 'start failed');
 		}
 	}
 
-	// Only gentle sessions can outlive their handle, so only they need to be waited for.
-	const previous = running;
-	if (gentle) running = endedPromise;
-	if (gentle && previous) {
-		say('info', 'waiting for the previous session to end');
-		const wait = new Promise<void>((r) => setTimeout(r, PREVIOUS_SESSION_WAIT_MS));
-		void Promise.race([previous, wait]).then(begin);
+	if (gentle) {
+		// On iOS, wait until the page is visible and speech output has been quiet for a moment,
+		// or the microphone comes up muted.
+		void (async () => {
+			const t = Date.now();
+			await waitForVisible();
+			await waitForQuietOutput();
+			const waited = Date.now() - t;
+			if (waited > 50) say('info', `waited ${waited}ms for the page and speech output`);
+			begin();
+		})();
 	} else {
 		begin();
 	}

@@ -60,10 +60,11 @@ describe('listen', () => {
 		await vi.advanceTimersByTimeAsync(1100);
 		expect(await h.done).toEqual({ ok: false, error: 'no-speech' });
 	});
-	it('gentle mode never cuts the session and waits for the previous one to end', async () => {
+	it('gentle mode never cuts the session', async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
 		const h = listen({ lang: 'es', silenceMs: 500, gentle: true });
+		await vi.advanceTimersByTimeAsync(0);
 		const first = FakeRec.last;
 		await vi.advanceTimersByTimeAsync(20_000);
 		expect(first.stopped).toBe(false);
@@ -71,29 +72,17 @@ describe('listen', () => {
 		await vi.advanceTimersByTimeAsync(600);
 		expect(await h.done).toEqual({ ok: true, text: 'hola' });
 		expect(first.stopped).toBe(false);
-
-		// The next session starts only after the browser ends the first one.
 		const h2 = listen({ lang: 'es', gentle: true });
-		await vi.advanceTimersByTimeAsync(100);
-		expect(FakeRec.last).toBe(first);
-		first.onend?.();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(FakeRec.last).not.toBe(first);
 		h2.abort();
 		expect(await h2.done).toEqual({ ok: false, error: 'aborted' });
 		expect(FakeRec.last.aborted).toBe(false);
-		FakeRec.last.onend?.();
 	});
-	it('maps browser errors and abort', async () => {
+	it('settles on an error without waiting for onend, and reports a muted mic', async () => {
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
 		const h = listen({ lang: 'es' });
-		FakeRec.last.onerror?.({ error: 'not-allowed' });
-		FakeRec.last.onend?.();
-		expect(await h.done).toEqual({ ok: false, error: 'not-allowed' });
-		const h2 = listen({ lang: 'es' });
-		h2.abort();
-		expect(await h2.done).toEqual({ ok: false, error: 'aborted' });
-		expect(FakeRec.last.aborted).toBe(true);
+		FakeRec.last.onerror?.({ error: 'audio-capture', message: 'Source is muted' } as never);
+		expect(await h.done).toEqual({ ok: false, error: 'muted' });
 	});
 	it('is unsupported without recognition', async () => {
 		vi.stubGlobal('window', {});
@@ -258,6 +247,23 @@ describe('createHandsFree', () => {
 		expect(hf.state()).toBe('listening');
 		expect(onError).not.toHaveBeenCalled();
 		hf.stop();
+	});
+
+	it('stops after repeated failures', async () => {
+		const onError = vi.fn();
+		const listenFn = vi.fn(() => handle({ ok: false, error: 'aborted' }));
+		const hf = createHandsFree({
+			listen: listenFn,
+			respond: async () => '',
+			speak: async () => {},
+			onError,
+			retryDelayMs: 1
+		});
+		hf.start();
+		await vi.waitFor(() => expect(onError).toHaveBeenCalledWith('keeps-failing'));
+		expect(listenFn).toHaveBeenCalledTimes(3);
+		await tick();
+		expect(hf.state()).toBe('idle');
 	});
 
 	it('goes idle and reports a fatal error', async () => {

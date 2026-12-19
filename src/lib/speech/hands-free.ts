@@ -4,7 +4,9 @@ import type { ListenFn, ListenHandle } from './listen';
 export type HandsFreeState = 'idle' | 'listening' | 'thinking' | 'speaking';
 
 /** Errors that end the loop. Others (network, no-speech, ...) are retried or reported softly. */
-const FATAL = new Set(['not-allowed', 'service-not-allowed', 'unsupported']);
+const FATAL = new Set(['not-allowed', 'service-not-allowed', 'unsupported', 'muted']);
+/** Stop after this many failed listens in a row (other than no-speech). */
+export const MAX_FAILURES = 3;
 
 export interface HandsFreeDeps {
 	listen: ListenFn;
@@ -43,6 +45,7 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 
 	async function loop(id: number) {
 		const alive = () => id === run;
+		let failures = 0;
 		while (alive()) {
 			set('listening');
 			handle = deps.listen((t) => interimSubs.forEach((fn) => fn(t)));
@@ -60,10 +63,15 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 				}
 				if (out.error !== 'no-speech') {
 					deps.onError?.(out.error);
+					if (++failures >= MAX_FAILURES) {
+						deps.onError?.('keeps-failing');
+						break;
+					}
 					await new Promise((r) => setTimeout(r, deps.retryDelayMs ?? 1000));
 				}
 				continue;
 			}
+			failures = 0;
 			set('thinking');
 			let reply: string;
 			try {

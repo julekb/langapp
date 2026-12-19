@@ -29,7 +29,7 @@ export class Db implements SqlRunner {
 
 	constructor(
 		private backend: Backend,
-		/** 'opfs' keeps data across reloads; 'memory' loses it. */
+		/** 'opfs' and 'idb' keep data across reloads; 'memory' loses it. */
 		readonly storage: StorageMode,
 		/** Why OPFS was not used, when storage is 'memory' by fallback. */
 		readonly fallbackReason?: string
@@ -38,6 +38,16 @@ export class Db implements SqlRunner {
 	/** True when data will not survive closing the tab. */
 	get isMemoryOnly(): boolean {
 		return this.storage === 'memory';
+	}
+
+	/** Called after every write (run, exec, transaction). */
+	onWrite: (() => void) | null = null;
+
+	private wrote<T>(p: Promise<T>): Promise<T> {
+		return p.then((v) => {
+			this.onWrite?.();
+			return v;
+		});
 	}
 
 	private enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -51,14 +61,18 @@ export class Db implements SqlRunner {
 	}
 
 	run(sql: string, params: SqlParams = []): Promise<number> {
-		return this.enqueue(() => this.backend.run(sql, params));
+		return this.wrote(this.enqueue(() => this.backend.run(sql, params)));
 	}
 
 	exec(sql: string): Promise<void> {
-		return this.enqueue(() => this.backend.exec(sql));
+		return this.wrote(this.enqueue(() => this.backend.exec(sql)));
 	}
 
 	transaction<T>(fn: (tx: SqlRunner) => Promise<T>): Promise<T> {
+		return this.wrote(this.transactionInner(fn));
+	}
+
+	private transactionInner<T>(fn: (tx: SqlRunner) => Promise<T>): Promise<T> {
 		return this.enqueue(async () => {
 			const b = this.backend;
 			const tx: SqlRunner = {
