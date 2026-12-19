@@ -51,6 +51,22 @@ Staying signed in: the app remembers that you connected and your account email. 
 
 Only Google accounts you added as test users can sign in while the consent screen is in Testing.
 
+## AI
+
+All AI code is in `src/lib/ai/` and is the only place that imports `@anthropic-ai/sdk` (Claude is the only provider). The API key is pasted in Settings and kept in `local_meta` (this device only, never synced); model choices per task (`aiModel.<task>`) and `aiProvider` are synced settings. Defaults: notes import and writing correction use `claude-sonnet-5-5`, writing exercises use `claude-haiku-5-5`.
+
+```ts
+const ai = await getAiProvider(); // throws AiError('no-key') without a key
+const out = await ai.complete<MyShape>({ task: 'notesImport', system, messages, schema });
+```
+
+Failures are `AiError` with a `code` and a user-safe `message`.
+
+Faking the provider (no real API calls in tests):
+
+- Unit tests: `setAiProviderForTests(fake)` (and `setAiProviderForTests(null)` to restore).
+- Playwright: `page.addInitScript(() => { window.__langappFakeAi = { complete: async () => ... }; })`. The hook is only honoured in dev and when built with `VITE_E2E=1` (the Playwright config does this), never in the deployed build.
+
 ## Deploy
 
 Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, tests, build, deploy to GitHub Pages). One-time: in the repo settings, Pages, set Source to GitHub Actions.
