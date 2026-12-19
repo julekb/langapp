@@ -117,7 +117,14 @@ export function createDriveClient(options: DriveClientOptions) {
 		return (await res.json()) as DriveFileMeta;
 	}
 
-	return { find, getMetadata, download, create, update };
+	/** The signed-in account's email (works with the drive.file scope). */
+	async function getUserEmail(): Promise<string | null> {
+		const res = await send(`${API}/about?fields=user(emailAddress)`);
+		const body = (await res.json()) as { user?: { emailAddress?: string } };
+		return body.user?.emailAddress ?? null;
+	}
+
+	return { getUserEmail, find, getMetadata, download, create, update };
 }
 
 export type DriveClient = ReturnType<typeof createDriveClient>;

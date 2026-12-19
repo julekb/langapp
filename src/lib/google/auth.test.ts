@@ -64,14 +64,14 @@ describe('google auth', () => {
 		t.advance(3600_000 - 30_000); // inside the 60 s margin
 		await t.auth.getToken();
 		expect(t.requests).toHaveLength(2);
-		expect(t.requests[1].prompt).toBe('');
+		expect(t.requests[1].prompt).toBe('none');
 	});
 
 	it('refreshToken always asks again, silently', async () => {
 		const t = setup();
 		await t.auth.connect();
 		await t.auth.refreshToken();
-		expect(t.requests[1].prompt).toBe('');
+		expect(t.requests[1].prompt).toBe('none');
 	});
 
 	it('shares one request between concurrent callers', async () => {
@@ -87,7 +87,7 @@ describe('google auth', () => {
 
 		const before = setup({ connected: true });
 		expect(await before.auth.restore()).toBe('connected');
-		expect(before.requests[0].prompt).toBe('');
+		expect(before.requests[0].prompt).toBe('none');
 	});
 
 	it('moves to needs-reconnect when silent auth fails', async () => {
@@ -145,5 +145,55 @@ describe('google auth', () => {
 		await t.auth.connect();
 		await t.auth.disconnect();
 		expect(seen).toEqual(['connected', 'disconnected']);
+	});
+});
+
+describe('silent sign-in with a hint', () => {
+	it('sends the remembered account with prompt none', async () => {
+		const sent: { prompt?: string; login_hint?: string }[] = [];
+		const gis = {
+			accounts: {
+				oauth2: {
+					initTokenClient: (c: { callback: (r: object) => void }) => ({
+						requestAccessToken: (o: { prompt?: string; login_hint?: string }) => {
+							sent.push(o);
+							c.callback({ access_token: 'tok', expires_in: 3600 });
+						}
+					}),
+					revoke: () => {}
+				}
+			}
+		};
+		let flag = true;
+		const auth = createGoogleAuth({
+			clientId: 'cid',
+			flag: { get: () => flag, set: (v) => void (flag = v) },
+			hint: { get: () => 'me@example.com', set: () => {} },
+			loadGis: async () => gis as never
+		});
+		await auth.restore();
+		expect(sent[0]).toEqual({ prompt: 'none', login_hint: 'me@example.com' });
+		await auth.disconnect();
+		await auth.connect();
+		expect(sent[1]).toEqual({ prompt: '', login_hint: 'me@example.com' });
+	});
+
+	it('goes to needs-reconnect when Google needs interaction', async () => {
+		const gis = {
+			accounts: {
+				oauth2: {
+					initTokenClient: (c: { callback: (r: object) => void }) => ({
+						requestAccessToken: () => c.callback({ error: 'interaction_required' })
+					}),
+					revoke: () => {}
+				}
+			}
+		};
+		const auth = createGoogleAuth({
+			clientId: 'cid',
+			flag: { get: () => true, set: () => {} },
+			loadGis: async () => gis as never
+		});
+		expect(await auth.restore()).toBe('needs-reconnect');
 	});
 });

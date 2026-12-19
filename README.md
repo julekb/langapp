@@ -48,6 +48,8 @@ Sync stores `langapp.sqlite` in a Drive folder you choose. The app uses the `dri
 5. Create an API key restricted to the Picker API and the referrers `https://julekb.github.io/*` and `http://localhost:5173/*`.
 6. In the app: Settings, Google, paste the client ID and API key, Save. Then Connect Google and Choose folder. Repeat the paste on each device; pick the same folder.
 
+Staying signed in: the app remembers that you connected and your account email. On open, and whenever its 1-hour token expires, it asks Google for a new token silently (no popup). You only need to tap Connect Google again when Google requires interaction: iOS or Safari cleared site data or blocks third-party cookies, you were signed out of Google or revoked access, Google asks you to sign in again (for example every 7 days while the consent screen is in Testing), or you cleared the app's data. The app then shows "Reconnect" and one tap fixes it.
+
 Only Google accounts you added as test users can sign in while the consent screen is in Testing.
 
 ## Deploy

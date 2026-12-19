@@ -16,7 +16,16 @@ export interface ConnectedFlagStore {
 	set(connected: boolean): void | Promise<void>;
 }
 
+/** The account's email, used as a hint so silent sign-in picks the right account. */
+export interface LoginHintStore {
+	get(): string | null | Promise<string | null>;
+	set(hint: string): void | Promise<void>;
+}
+
 export interface GoogleAuthOptions {
+	hint?: LoginHintStore;
+	/** Called after each new token (e.g. to remember the account email). */
+	onToken?: (token: string) => void;
 	/** The OAuth client ID (pasted in Settings). Empty or missing means "not configured". */
 	clientId?: string | (() => string);
 	flag: ConnectedFlagStore;
@@ -93,6 +102,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		expiresAt = now() + Number(response.expires_in ?? 3600) * 1000;
 		setStatus('connected');
 		void flag.set(true);
+		options.onToken?.(token);
 		settle(null, token);
 	}
 
@@ -116,7 +126,15 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		return client;
 	}
 
-	function request(prompt: string): Promise<string> {
+	/** `prompt: 'none'` never shows UI: Google fails with an error if a tap is needed. */
+	const SILENT = 'none';
+
+	async function overrides(prompt: string) {
+		const hint = prompt === SILENT ? await options.hint?.get() : null;
+		return hint ? { prompt, login_hint: hint } : { prompt };
+	}
+
+	function request(prompt: string, knownHint?: string | null): Promise<string> {
 		// One request at a time; concurrent callers share it.
 		if (pending) return pending;
 		pending = new Promise<string>((resolve, reject) => {
@@ -124,14 +142,13 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			rejectPending = reject;
 		});
 		const p = pending;
-		if (client && clientFor === readClientId()) {
+		const fail = (e: unknown) =>
+			settle(e instanceof GoogleError ? e : new GoogleError('offline', String(e)));
+		if (prompt !== SILENT && client && clientFor === readClientId()) {
 			// Ready: open the popup synchronously, inside the tap (iOS blocks it otherwise).
-			client.requestAccessToken({ prompt });
+			client.requestAccessToken(knownHint ? { prompt, login_hint: knownHint } : { prompt });
 		} else {
-			getClient().then(
-				(c) => c.requestAccessToken({ prompt }),
-				(e) => settle(e instanceof GoogleError ? e : new GoogleError('offline', String(e)))
-			);
+			Promise.all([getClient(), overrides(prompt)]).then(([c, o]) => c.requestAccessToken(o), fail);
 		}
 		return p;
 	}
@@ -155,14 +172,17 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 
 		/** First connect or Reconnect. Call from a button tap: shows Google's popup. */
 		connect(): Promise<string> {
-			return request('consent');
+			// Seen this account before: skip the consent screen, just pick the account.
+			const known = options.hint?.get();
+			const hint = typeof known === 'string' ? known : null;
+			return request(hint ? '' : 'consent', hint);
 		},
 
 		/** On app start: if the user connected before, try to get a token without a popup. */
 		async restore(): Promise<AuthStatus> {
 			if (!readClientId() || !(await flag.get())) return status;
 			try {
-				await request('');
+				await request(SILENT);
 			} catch {
 				// request() already moved us to needs-reconnect for auth failures.
 				if (status !== 'needs-reconnect') setStatus('needs-reconnect');
@@ -176,13 +196,13 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			if (!(await flag.get()) && status === 'disconnected') {
 				throw new GoogleError('auth-needed', 'Not connected to Google');
 			}
-			return request('');
+			return request(SILENT);
 		},
 
 		/** Drop the cached token and get a new one (after a 401). */
 		async refreshToken(): Promise<string> {
 			token = null;
-			return request('');
+			return request(SILENT);
 		},
 
 		async disconnect(): Promise<void> {
