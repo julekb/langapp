@@ -4,13 +4,24 @@
 	import { loadSession } from '#lib/review/session.js';
 	import { readSettings, type AppSettings } from '#lib/settings/index.js';
 	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
-	import { formatToday, languageLabel, summarizeQueue } from '#lib/today/summary.js';
-	import { noteBlock, writeTopicQuery, type NoteBlock } from '#lib/today/notes-block.js';
+	import {
+		conversationSub,
+		formatToday,
+		languageLabel,
+		summarizeQueue
+	} from '#lib/today/summary.js';
+	import {
+		noteBlock,
+		talkTopicQuery,
+		writeTopicQuery,
+		type NoteBlock
+	} from '#lib/today/notes-block.js';
 
 	let loading = $state(true);
 	let error = $state('');
 	let settings = $state<AppSettings | null>(null);
 	let queueCount = $state(0);
+	let conversationCount = $state(0);
 	let now = $state(Date.now());
 	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
 	let notes = $state<NoteBlock | null>(null);
@@ -44,6 +55,7 @@
 			settings = await readSettings(createRepos(db));
 			queueCount = (await loadSession(db, now)).length;
 			const repos = createRepos(db);
+			conversationCount = (await repos.conversations.list()).length;
 			const latest = await repos.notes.latest();
 			notes = noteBlock(latest, latest ? await repos.topics.listByNote(latest.id) : []);
 		} catch (e) {
@@ -137,12 +149,24 @@
 				</a>
 			</li>
 			<li>
-				<div class="row disabled" aria-disabled="true" data-testid="conversation-row">
+				<a class="row" href={resolve('/talk')} data-testid="conversation-row">
 					<span class="row-text">
 						<span class="row-title">Conversation</span>
-						<span class="row-sub">Coming soon</span>
+						<span class="row-sub secondary" data-testid="conversation-sub">
+							{conversationSub(conversationCount)}
+						</span>
 					</span>
-				</div>
+					<span class="chev" aria-hidden="true">›</span>
+				</a>
+			</li>
+			<li>
+				<a class="row" href={resolve('/talk') + '?kind=checkin'} data-testid="checkin-row">
+					<span class="row-text">
+						<span class="row-title">Check-in</span>
+						<span class="row-sub secondary">The tutor asks five questions</span>
+					</span>
+					<span class="chev" aria-hidden="true">›</span>
+				</a>
 			</li>
 		</ul>
 
@@ -152,16 +176,25 @@
 			{#if notes.topics.length}
 				<ul class="rows" data-testid="note-topics">
 					{#each notes.topics as topic (topic.id)}
-						<li>
+						<li class="topic-row" data-testid="note-topic">
+							<span class="row-text">
+								<span class="row-title">{topic.name}</span>
+							</span>
 							<a
-								class="row"
+								class="pill"
 								href={resolve('/write') + writeTopicQuery(topic.id)}
-								data-testid="note-topic"
+								aria-label="Write about {topic.name}"
+								data-testid="note-topic-write"
 							>
-								<span class="row-text">
-									<span class="row-title">{topic.name}</span>
-								</span>
-								<span class="chev" aria-hidden="true">›</span>
+								Write
+							</a>
+							<a
+								class="pill"
+								href={resolve('/talk') + talkTopicQuery(topic.id)}
+								aria-label="Talk about {topic.name}"
+								data-testid="note-topic-talk"
+							>
+								Talk
 							</a>
 						</li>
 					{/each}
@@ -228,14 +261,27 @@
 		color: var(--text);
 		text-decoration: none;
 	}
-	.row.disabled {
-		color: var(--chevron);
-	}
-	.row.disabled .row-sub {
-		color: var(--chevron);
-	}
 	.row[aria-disabled='true'] {
 		pointer-events: none;
+	}
+	.topic-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 64px;
+		padding: 8px 0;
+	}
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		padding: 0 14px;
+		border: 1px solid var(--divider);
+		border-radius: 999px;
+		color: var(--primary);
+		font-size: 15px;
+		font-weight: 600;
+		text-decoration: none;
 	}
 	.row-icon {
 		display: grid;

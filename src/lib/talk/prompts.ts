@@ -30,7 +30,12 @@ export type TopicMaterial =
 			examples: string[];
 	  }
 	| { kind: 'last_class'; title: string; text: string; topics: string[] }
-	| { kind: 'checkin'; words: { front: string; back: string }[] }
+	| {
+			kind: 'checkin';
+			words: { front: string; back: string }[];
+			topics?: string[];
+			mistakes?: { wrong: string; right: string }[];
+	  }
 	| { kind: 'custom'; text: string };
 
 /** Notes longer than this are cut before they go into the prompt. */
@@ -78,8 +83,19 @@ function materialText(topic: TopicMaterial): string {
 		}
 		case 'checkin':
 			return [
-				'Topic: a short check-in. Ask a few quick questions that make the learner use recent material.',
-				topic.words.length ? `Recent words that need practice:\n${wordLines(topic.words)}` : ''
+				'Topic: a short check-in on what the learner studied recently.',
+				'Ask about 5 short questions in total, one at a time, covering the material below (words, grammar topics and mistakes). Make the learner use the material, not just translate it.',
+				'After the learner answers the fifth question, give one short sentence of feedback and tell them to tap Finish to see their summary.',
+				topic.words.length ? `Words they struggled with recently:\n${wordLines(topic.words)}` : '',
+				topic.topics?.length
+					? `Recent grammar topics:\n${topic.topics.map((t) => `- ${t}`).join('\n')}`
+					: '',
+				topic.mistakes?.length
+					? `Recent writing mistakes:\n${topic.mistakes.map((m) => `- ${m.wrong} -> ${m.right}`).join('\n')}`
+					: '',
+				!topic.words.length && !topic.topics?.length && !topic.mistakes?.length
+					? 'There is no recent material: ask general everyday questions suited to the level.'
+					: ''
 			]
 				.filter(Boolean)
 				.join('\n');
