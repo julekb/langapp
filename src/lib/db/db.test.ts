@@ -54,7 +54,16 @@ describe('migrations', () => {
 			"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
 		);
 		expect(tables.map((t) => t.name)).toEqual(
-			expect.arrayContaining(['cards', 'card_state', 'review_logs', 'settings', 'local_meta'])
+			expect.arrayContaining([
+				'cards',
+				'card_state',
+				'review_logs',
+				'settings',
+				'local_meta',
+				'notes',
+				'topics',
+				'writing_attempts'
+			])
 		);
 	});
 
@@ -68,10 +77,24 @@ describe('migrations', () => {
 		const fresh = await openTestDb();
 		await fresh.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
 		await fresh.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings;'
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;'
 		);
 		expect(await migrate(fresh)).toBe(0);
 		expect(await fresh.all('SELECT * FROM cards')).toEqual([]);
+	});
+
+	it('upgrades a version 1 database to add notes, topics and attempts', async () => {
+		const fresh = await openTestDb();
+		await fresh.exec('DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;');
+		await fresh.run("UPDATE local_meta SET value = '1' WHERE key = 'schema_version'");
+		const r = createRepos(fresh, { now: () => 1 });
+		await r.cards.create({ front: 'a', back: 'b' });
+		expect(await migrate(fresh)).toBe(1);
+		expect(await r.cards.count()).toBe(1);
+		expect(await r.notes.list()).toEqual([]);
+		expect(await r.topics.list()).toEqual([]);
+		expect(await r.writingAttempts.list()).toEqual([]);
+		expect(await r.meta.get('schema_version')).toBe(String(SCHEMA_VERSION));
 	});
 
 	it('rolls back a failing migration', async () => {
@@ -188,6 +211,114 @@ describe('cards', () => {
 	it('stores accents and ñ', async () => {
 		const c = await repos.cards.create({ front: 'niño', back: 'boy', example: '¿Cómo estás?' });
 		expect(await repos.cards.get(c.id)).toMatchObject({ front: 'niño', example: '¿Cómo estás?' });
+	});
+});
+
+describe('notes', () => {
+	it('creates with defaults, gets, and updates', async () => {
+		const n = await repos.notes.create({ title: 'Class 1', text: 'ser vs estar' });
+		expect(n).toMatchObject({
+			source: 'paste',
+			class_date: null,
+			created_at: 1000,
+			deleted_at: null
+		});
+		expect(await repos.notes.get(n.id)).toEqual(n);
+		clock = 2000;
+		const u = await repos.notes.update(n.id, { title: 'Class 1b', class_date: 1500 });
+		expect(u).toMatchObject({
+			title: 'Class 1b',
+			class_date: 1500,
+			text: 'ser vs estar',
+			updated_at: 2000
+		});
+		expect(await repos.notes.get(n.id)).toEqual(u);
+		expect(await repos.notes.update('missing', { title: 'x' })).toBeNull();
+	});
+
+	it('soft deletes, lists newest first and finds the latest', async () => {
+		expect(await repos.notes.latest()).toBeNull();
+		const a = await repos.notes.create({ title: 'a', text: '1' });
+		clock = 2000;
+		const b = await repos.notes.create({
+			title: 'b',
+			text: '2',
+			source: 'https://docs.google.com/x'
+		});
+		expect((await repos.notes.list()).map((n) => n.id)).toEqual([b.id, a.id]);
+		expect((await repos.notes.latest())?.id).toBe(b.id);
+		clock = 3000;
+		expect(await repos.notes.softDelete(b.id)).toBe(true);
+		expect(await repos.notes.softDelete(b.id)).toBe(false);
+		expect(await repos.notes.get(b.id)).toBeNull();
+		expect(await repos.notes.update(b.id, { title: 'z' })).toBeNull();
+		expect((await repos.notes.list()).map((n) => n.id)).toEqual([a.id]);
+		expect((await repos.notes.latest())?.id).toBe(a.id);
+		const row = await db.all<{ deleted_at: number; updated_at: number }>(
+			'SELECT * FROM notes WHERE id = ?',
+			[b.id]
+		);
+		expect(row[0]).toMatchObject({ deleted_at: 3000, updated_at: 3000 });
+	});
+});
+
+describe('topics', () => {
+	it('creates many with parsed examples and lists by note', async () => {
+		const note = await repos.notes.create({ title: 'n', text: 't' });
+		const made = await repos.topics.createMany([
+			{ name: 'Subjuntivo', summary: 'wishes', examples: ['Quiero que vengas'], note_id: note.id },
+			{ name: 'Ser/estar' }
+		]);
+		expect(made).toHaveLength(2);
+		expect(made[1]).toMatchObject({ summary: '', examples: [], note_id: null, created_at: 1000 });
+		expect((await repos.topics.listByNote(note.id)).map((t) => t.name)).toEqual(['Subjuntivo']);
+		expect((await repos.topics.listByNote(note.id))[0].examples).toEqual(['Quiero que vengas']);
+		expect(await repos.topics.list()).toHaveLength(2);
+		expect(await repos.topics.createMany([])).toEqual([]);
+	});
+
+	it('updates, soft deletes and hides deleted topics', async () => {
+		const [t] = await repos.topics.createMany([{ name: 'a', examples: ['x'] }]);
+		clock = 2000;
+		const u = await repos.topics.update(t.id, { summary: 's', examples: ['x', 'y'] });
+		expect(u).toMatchObject({ name: 'a', summary: 's', examples: ['x', 'y'], updated_at: 2000 });
+		expect(await repos.topics.list()).toEqual([u]);
+		expect(await repos.topics.softDelete(t.id)).toBe(true);
+		expect(await repos.topics.softDelete(t.id)).toBe(false);
+		expect(await repos.topics.update(t.id, { name: 'b' })).toBeNull();
+		expect(await repos.topics.list()).toEqual([]);
+	});
+});
+
+describe('writing attempts', () => {
+	it('creates with parsed feedback, gets, and lists recent with a limit', async () => {
+		const feedback = {
+			corrected: 'Yo soy',
+			ok: false,
+			mistakes: [{ wrong: 'estoy', right: 'soy' }]
+		};
+		const a = await repos.writingAttempts.create({
+			kind: 'fix',
+			prompt: 'p',
+			answer: 'Yo estoy',
+			feedback
+		});
+		expect(a.feedback).toEqual(feedback);
+		expect(await repos.writingAttempts.get(a.id)).toEqual(a);
+		clock = 2000;
+		const b = await repos.writingAttempts.create({ kind: 'free', prompt: 'q', answer: 'hola' });
+		expect(b.feedback).toBeNull();
+		expect((await repos.writingAttempts.get(b.id))?.feedback).toBeNull();
+		expect((await repos.writingAttempts.list()).map((x) => x.id)).toEqual([b.id, a.id]);
+		expect((await repos.writingAttempts.list(1)).map((x) => x.id)).toEqual([b.id]);
+		expect(await repos.writingAttempts.get('missing')).toBeNull();
+	});
+
+	it('hides soft-deleted attempts', async () => {
+		const a = await repos.writingAttempts.create({ kind: 'free', prompt: 'p', answer: 'a' });
+		await db.run('UPDATE writing_attempts SET deleted_at = 5, updated_at = 5 WHERE id = ?', [a.id]);
+		expect(await repos.writingAttempts.get(a.id)).toBeNull();
+		expect(await repos.writingAttempts.list()).toEqual([]);
 	});
 });
 
@@ -331,7 +462,7 @@ describe('export and open from bytes', () => {
 		const old = await openTestDbFromBytes(bytes);
 		await old.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
 		await old.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings;'
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;'
 		);
 		const older = await old.exportBytes();
 		const upgraded = await openTestDbFromBytes(older);

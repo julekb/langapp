@@ -6,9 +6,17 @@ import type {
 	CardPatch,
 	CardState,
 	CardStateInput,
+	Note,
+	NoteInput,
+	NotePatch,
 	ReviewLog,
 	ReviewLogInput,
-	SettingRow
+	SettingRow,
+	Topic,
+	TopicInput,
+	TopicPatch,
+	WritingAttempt,
+	WritingAttemptInput
 } from './types';
 
 export interface RepoOptions {
@@ -23,6 +31,18 @@ type CardRow = Omit<Card, 'tags'> & { tags: string };
 function toCard(row: CardRow): Card {
 	return { ...row, tags: JSON.parse(row.tags) as string[] };
 }
+
+type TopicRow = Omit<Topic, 'examples'> & { examples: string };
+type AttemptRow = Omit<WritingAttempt, 'feedback'> & { feedback: string };
+
+const toTopic = (row: TopicRow): Topic => ({
+	...row,
+	examples: JSON.parse(row.examples) as string[]
+});
+const toAttempt = (row: AttemptRow): WritingAttempt => ({
+	...row,
+	feedback: JSON.parse(row.feedback)
+});
 
 function escapeLike(s: string): string {
 	return s.replace(/[\\%_]/g, (c) => '\\' + c);
@@ -304,7 +324,188 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 		}
 	};
 
-	return { cards, cardState, reviewLogs, settings, meta };
+	const notes = {
+		async create(input: NoteInput, id: string = crypto.randomUUID()): Promise<Note> {
+			const t = now();
+			const note: Note = {
+				id,
+				title: input.title,
+				source: input.source ?? 'paste',
+				text: input.text,
+				class_date: input.class_date ?? null,
+				created_at: t,
+				updated_at: t,
+				deleted_at: null
+			};
+			await db.run(
+				`INSERT INTO notes (id, title, source, text, class_date, created_at, updated_at, deleted_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+				[note.id, note.title, note.source, note.text, note.class_date, t, t]
+			);
+			return note;
+		},
+
+		/** Returns the updated note, or null when it does not exist or is deleted. */
+		async update(id: string, patch: NotePatch): Promise<Note | null> {
+			const current = await notes.get(id);
+			if (!current) return null;
+			const next: Note = { ...current, ...stripUndefined(patch), updated_at: now() };
+			await db.run(
+				`UPDATE notes SET title = ?, source = ?, text = ?, class_date = ?, updated_at = ?
+				 WHERE id = ? AND deleted_at IS NULL`,
+				[next.title, next.source, next.text, next.class_date, next.updated_at, id]
+			);
+			return next;
+		},
+
+		/** Soft delete. Returns false when there was nothing to delete. */
+		async softDelete(id: string): Promise<boolean> {
+			const t = now();
+			const changed = await db.run(
+				'UPDATE notes SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+				[t, t, id]
+			);
+			return changed > 0;
+		},
+
+		async get(id: string): Promise<Note | null> {
+			const rows = await db.all<Note>('SELECT * FROM notes WHERE id = ? AND deleted_at IS NULL', [
+				id
+			]);
+			return rows[0] ?? null;
+		},
+
+		/** Live notes, newest first. */
+		async list(): Promise<Note[]> {
+			return db.all<Note>(
+				'SELECT * FROM notes WHERE deleted_at IS NULL ORDER BY created_at DESC, id'
+			);
+		},
+
+		/** The newest live note, or null. */
+		async latest(): Promise<Note | null> {
+			const rows = await db.all<Note>(
+				'SELECT * FROM notes WHERE deleted_at IS NULL ORDER BY created_at DESC, id LIMIT 1'
+			);
+			return rows[0] ?? null;
+		}
+	};
+
+	const topics = {
+		/** Insert several topics in one transaction. Returns them in input order. */
+		async createMany(inputs: TopicInput[]): Promise<Topic[]> {
+			const t = now();
+			const created: Topic[] = inputs.map((input) => ({
+				id: crypto.randomUUID(),
+				name: input.name,
+				summary: input.summary ?? '',
+				examples: input.examples ?? [],
+				note_id: input.note_id ?? null,
+				created_at: t,
+				updated_at: t,
+				deleted_at: null
+			}));
+			await db.transaction(async (tx) => {
+				for (const tp of created) {
+					await tx.run(
+						`INSERT INTO topics (id, name, summary, examples, note_id, created_at, updated_at, deleted_at)
+						 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+						[tp.id, tp.name, tp.summary, JSON.stringify(tp.examples), tp.note_id, t, t]
+					);
+				}
+			});
+			return created;
+		},
+
+		/** Returns the updated topic, or null when it does not exist or is deleted. */
+		async update(id: string, patch: TopicPatch): Promise<Topic | null> {
+			const rows = await db.all<TopicRow>(
+				'SELECT * FROM topics WHERE id = ? AND deleted_at IS NULL',
+				[id]
+			);
+			if (!rows.length) return null;
+			const next: Topic = { ...toTopic(rows[0]), ...stripUndefined(patch), updated_at: now() };
+			await db.run(
+				`UPDATE topics SET name = ?, summary = ?, examples = ?, note_id = ?, updated_at = ?
+				 WHERE id = ? AND deleted_at IS NULL`,
+				[next.name, next.summary, JSON.stringify(next.examples), next.note_id, next.updated_at, id]
+			);
+			return next;
+		},
+
+		async softDelete(id: string): Promise<boolean> {
+			const t = now();
+			const changed = await db.run(
+				'UPDATE topics SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+				[t, t, id]
+			);
+			return changed > 0;
+		},
+
+		/** Live topics, newest first. */
+		async list(): Promise<Topic[]> {
+			return (
+				await db.all<TopicRow>(
+					'SELECT * FROM topics WHERE deleted_at IS NULL ORDER BY created_at DESC, name, id'
+				)
+			).map(toTopic);
+		},
+
+		/** Live topics of one note, in the order they were created. */
+		async listByNote(noteId: string): Promise<Topic[]> {
+			return (
+				await db.all<TopicRow>(
+					'SELECT * FROM topics WHERE note_id = ? AND deleted_at IS NULL ORDER BY created_at, rowid',
+					[noteId]
+				)
+			).map(toTopic);
+		}
+	};
+
+	const writingAttempts = {
+		async create(
+			input: WritingAttemptInput,
+			id: string = crypto.randomUUID()
+		): Promise<WritingAttempt> {
+			const t = now();
+			const attempt: WritingAttempt = {
+				id,
+				kind: input.kind,
+				prompt: input.prompt,
+				answer: input.answer,
+				feedback: input.feedback ?? null,
+				created_at: t,
+				updated_at: t,
+				deleted_at: null
+			};
+			await db.run(
+				`INSERT INTO writing_attempts (id, kind, prompt, answer, feedback, created_at, updated_at, deleted_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+				[id, attempt.kind, attempt.prompt, attempt.answer, JSON.stringify(attempt.feedback), t, t]
+			);
+			return attempt;
+		},
+
+		/** Live attempts, newest first (default limit 20). */
+		async list(limit = 20): Promise<WritingAttempt[]> {
+			return (
+				await db.all<AttemptRow>(
+					'SELECT * FROM writing_attempts WHERE deleted_at IS NULL ORDER BY created_at DESC, id LIMIT ?',
+					[limit]
+				)
+			).map(toAttempt);
+		},
+
+		async get(id: string): Promise<WritingAttempt | null> {
+			const rows = await db.all<AttemptRow>(
+				'SELECT * FROM writing_attempts WHERE id = ? AND deleted_at IS NULL',
+				[id]
+			);
+			return rows.length ? toAttempt(rows[0]) : null;
+		}
+	};
+
+	return { cards, cardState, reviewLogs, settings, meta, notes, topics, writingAttempts };
 }
 
 export type Repos = ReturnType<typeof createRepos>;

@@ -4,6 +4,7 @@ import { createRepos } from '../db/repos';
 import { openTestDb, openTestDbFromBytes } from '../db/testing';
 import { GoogleError } from '../google/errors';
 import type { DriveFileMeta } from '../google/drive';
+import { mergeInto } from './merge';
 import { createSyncEngine, type SyncEngine } from './engine';
 
 /** In-memory stand-in for the Drive file, with a version counter. */
@@ -113,7 +114,10 @@ async function snapshot(d: Device) {
 		cards: await d.db.all('SELECT * FROM cards ORDER BY id'),
 		state: await d.db.all('SELECT * FROM card_state ORDER BY card_id'),
 		logs: await d.db.all('SELECT * FROM review_logs ORDER BY id'),
-		settings: await d.db.all('SELECT * FROM settings ORDER BY key')
+		settings: await d.db.all('SELECT * FROM settings ORDER BY key'),
+		notes: await d.db.all('SELECT * FROM notes ORDER BY id'),
+		topics: await d.db.all('SELECT * FROM topics ORDER BY id'),
+		attempts: await d.db.all('SELECT * FROM writing_attempts ORDER BY id')
 	};
 }
 
@@ -296,5 +300,78 @@ describe('sync engine', () => {
 		await a.repos.cards.create({ front: 'hola', back: 'hello' }, 'c1');
 		await Promise.all([a.engine.sync(), a.engine.sync()]);
 		expect(drive.version).toBe(1);
+	});
+
+	it('syncs notes, topics and writing attempts and their deletes', async () => {
+		const { a, b } = await twoDevices();
+		a.setNow(3000);
+		await a.repos.notes.create({ title: 'Class', text: 'text' }, 'n1');
+		await a.repos.topics.createMany([{ name: 'Subjuntivo', examples: ['x'], note_id: 'n1' }]);
+		await a.repos.writingAttempts.create(
+			{ kind: 'free', prompt: 'p', answer: 'a', feedback: { ok: true } },
+			'w1'
+		);
+		await a.engine.sync();
+		await b.engine.sync();
+		expect((await b.repos.notes.get('n1'))?.title).toBe('Class');
+		expect((await b.repos.topics.listByNote('n1'))[0].examples).toEqual(['x']);
+		expect((await b.repos.writingAttempts.get('w1'))?.feedback).toEqual({ ok: true });
+
+		b.setNow(4000);
+		await b.repos.notes.softDelete('n1');
+		await b.engine.sync();
+		await a.engine.sync();
+		expect(await a.repos.notes.get('n1')).toBeNull();
+		expect(await snapshot(a)).toEqual(await snapshot(b));
+	});
+
+	describe('older schema in Drive', () => {
+		/** A file as written by schema version 1 (no notes tables), holding card c1. */
+		async function v1File(): Promise<Uint8Array> {
+			const old = await openTestDb();
+			const r = createRepos(old, { now: () => 1500 });
+			await r.cards.create({ front: 'hola', back: 'hello' }, 'c1');
+			await old.exec('DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;');
+			await r.meta.set('schema_version', '1');
+			return old.exportBytes();
+		}
+
+		it('newer local merges with an older remote and uploads the new schema', async () => {
+			const drive = fakeDrive();
+			await drive.client.create(await v1File());
+			const a = await device(drive, 'A');
+			await a.repos.notes.create({ title: 'Class', text: 't' }, 'n1');
+			a.setNow(2000);
+			expect(await a.engine.sync()).toBe('synced');
+			expect(await a.repos.cards.get('c1')).not.toBeNull();
+			expect(a.engine.status.kind).toBe('synced');
+			// The uploaded file now carries the notes.
+			const b = await device(drive, 'B');
+			b.setNow(3000);
+			await b.engine.sync();
+			expect((await b.repos.notes.get('n1'))?.title).toBe('Class');
+			expect(await b.repos.cards.get('c1')).not.toBeNull();
+		});
+
+		it('a new device restores an older remote file', async () => {
+			const drive = fakeDrive();
+			await drive.client.create(await v1File());
+			const a = await device(drive, 'A');
+			await a.engine.sync();
+			expect(await a.repos.cards.get('c1')).not.toBeNull();
+			expect(await a.repos.notes.list()).toEqual([]);
+			await a.repos.notes.create({ title: 'later', text: 't' });
+		});
+
+		it('mergeInto works in both directions between a migrated and a new database', async () => {
+			const old = await openTestDbFromBytes(await v1File());
+			const fresh = await openTestDb();
+			const fr = createRepos(fresh, { now: () => 2000 });
+			await fr.notes.create({ title: 'n', text: 't' }, 'n1');
+			await mergeInto(old, fresh);
+			expect(await createRepos(old).notes.get('n1')).not.toBeNull();
+			await mergeInto(fresh, old);
+			expect(await fr.cards.get('c1')).not.toBeNull();
+		});
 	});
 });

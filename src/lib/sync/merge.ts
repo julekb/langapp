@@ -15,6 +15,9 @@ export const SYNC_TABLES: TableSpec[] = [
 	{ table: 'cards', key: 'id' },
 	{ table: 'card_state', key: 'card_id' },
 	{ table: 'settings', key: 'key' },
+	{ table: 'notes', key: 'id' },
+	{ table: 'topics', key: 'id' },
+	{ table: 'writing_attempts', key: 'id' },
 	{ table: 'review_logs', key: 'id', appendOnly: true }
 ];
 
