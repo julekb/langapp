@@ -106,3 +106,51 @@ test('AI section: changing a model saves it per task', async ({ page }) => {
 	await expect(page.getByLabel('Notes import')).toHaveValue('claude-opus-5-5');
 	await expect(page.getByLabel('Writing exercises')).toHaveValue('claude-haiku-5-5');
 });
+
+test('AI section: pickers for conversation tasks render and save', async ({ page }) => {
+	await page.goto('/settings');
+	await expect(page.getByLabel('Conversation', { exact: true })).toHaveValue('claude-haiku-5-5');
+	await expect(page.getByLabel('Conversation summary', { exact: true })).toBeVisible();
+	await expect(page.getByLabel('Check-in', { exact: true })).toBeVisible();
+
+	await page.getByLabel('Check-in', { exact: true }).selectOption('claude-sonnet-5-5');
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+
+	await page.reload();
+	await expect(page.getByLabel('Check-in', { exact: true })).toHaveValue('claude-sonnet-5-5');
+});
+
+test('Voice section: save each option and keep it after reload', async ({ page }) => {
+	await page.goto('/settings');
+	await expect(page.getByRole('heading', { name: 'Voice', exact: true })).toBeVisible();
+	await expect(page.getByLabel('Speak replies')).toBeChecked();
+	await expect(page.getByLabel('Speech rate')).toHaveValue('1');
+	await expect(page.getByLabel('Hands-free pause before sending')).toHaveValue('2000');
+	await expect(
+		page.getByText('Voice works best in Chrome. On iPhone, speech recognition may be unreliable.')
+	).toBeVisible();
+
+	await page.getByLabel('Speak replies').uncheck();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await page.getByLabel('Speech rate').selectOption('0.8');
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await page.getByLabel('Hands-free pause before sending').selectOption('3000');
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+
+	await page.reload();
+	await expect(page.getByLabel('Speak replies')).not.toBeChecked();
+	await expect(page.getByLabel('Speech rate')).toHaveValue('0.8');
+	await expect(page.getByLabel('Hands-free pause before sending')).toHaveValue('3000');
+
+	await page.getByLabel('Speak replies').check();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await page.getByLabel('Speech rate').selectOption('1.2');
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await page.getByLabel('Hands-free pause before sending').selectOption('1500');
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+
+	await page.reload();
+	await expect(page.getByLabel('Speak replies')).toBeChecked();
+	await expect(page.getByLabel('Speech rate')).toHaveValue('1.2');
+	await expect(page.getByLabel('Hands-free pause before sending')).toHaveValue('1500');
+});

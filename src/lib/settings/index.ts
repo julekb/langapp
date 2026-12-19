@@ -87,3 +87,5 @@ export async function writeSetting<K extends SettingKey>(
 	await repos.settings.set(key, clean);
 	return clean;
 }
+
+export * from './voice';
