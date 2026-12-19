@@ -61,3 +61,10 @@ test('shows the AI error message', async ({ page }) => {
 	await page.getByRole('button', { name: 'Import' }).click();
 	await expect(page.getByRole('alert')).toContainText('API key');
 });
+
+test('an invalid Google Doc link shows an error without fetching', async ({ page }) => {
+	await page.goto('/notes/import');
+	await page.getByLabel('Google Doc link (optional)').fill('https://example.com/not-a-doc');
+	await page.getByRole('button', { name: 'Fetch doc' }).click();
+	await expect(page.getByRole('alert')).toContainText('not a Google Doc link');
+});
