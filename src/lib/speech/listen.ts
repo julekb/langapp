@@ -49,10 +49,10 @@ export interface ListenOpts {
 	/** Partial text while the user speaks. */
 	onInterim?: (text: string) => void;
 	/**
-	 * Never cut a session with stop() or abort(); let the browser end it. On iOS, one cut
-	 * session leaves every later session deaf (WebKit bug 321436). Defaults to true on iOS.
+	 * iOS mode: one session per tap, never cut with stop() or abort() (on iOS one cut session
+	 * leaves every later one deaf, WebKit bug 321436). Defaults to true on iOS.
 	 */
-	gentle?: boolean;
+	perTap?: boolean;
 	/** Give up after this many ms when nothing is heard (default 10000). */
 	noSpeechMs?: number;
 }
@@ -88,7 +88,7 @@ export function listen(opts: ListenOpts): ListenHandle {
 		log('warn', 'speech', 'Speech recognition is not supported in this browser');
 		return { stop() {}, abort() {}, done: Promise.resolve({ ok: false, error: 'unsupported' }) };
 	}
-	return (opts.gentle ?? isIOS()) ? listenGentle(opts, Ctor) : listenSimple(opts, Ctor);
+	return (opts.perTap ?? isIOS()) ? listenPerTap(opts, Ctor) : listenSimple(opts, Ctor);
 }
 
 /** One recognition session per call; cut with stop() after silence. For Chrome and others. */
@@ -179,16 +179,16 @@ function listenSimple(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 /** The iOS session the browser may still be running. */
 let current: { id: number; rec: RecLike; ended: boolean } | null = null;
 
-/** Gentle mode: give up if the microphone hasn't started after this long (ms). */
+/** iOS mode: give up if the microphone hasn't started after this long (ms). */
 export const AUDIO_START_TIMEOUT_MS = 6000;
 
 /**
- * iOS: a session only hears the user when start() runs inside a tap (the logs show every
- * session started later by the app, e.g. after the tutor spoke, staying deaf). So call this
- * straight from a tap handler: it creates a fresh session and starts it synchronously, with no
- * waits. Sessions are never cut on silence; Safari ends them by itself.
+ * iOS: a session only hears the user when start() runs inside a tap (sessions the app started
+ * later, e.g. after the tutor spoke, stayed deaf in the 0.4.x logs). So call this straight from
+ * a tap handler: it stops speech output, creates a fresh session and starts it synchronously.
+ * There is no auto-restart; sessions are never cut on silence and Safari ends them by itself.
  */
-function listenGentle(opts: ListenOpts, Ctor: Ctor): ListenHandle {
+function listenPerTap(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 	const id = ++sessionCount;
 	const silenceMs = opts.silenceMs ?? 2000;
 	const noSpeechMs = opts.noSpeechMs ?? 10_000;

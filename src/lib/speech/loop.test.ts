@@ -61,10 +61,10 @@ describe('listen', () => {
 		await vi.advanceTimersByTimeAsync(1100);
 		expect(await h.done).toEqual({ ok: false, error: 'no-speech' });
 	});
-	it('gentle mode starts at once, never cuts the session, and replaces a running one', async () => {
+	it('iOS mode starts at once, never cuts the session, and replaces a running one', async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
-		const h = listen({ lang: 'es', silenceMs: 500, gentle: true });
+		const h = listen({ lang: 'es', silenceMs: 500, perTap: true });
 		const first = FakeRec.last;
 		expect(first.continuous).toBe(false);
 		first.onaudiostart?.();
@@ -74,7 +74,7 @@ describe('listen', () => {
 		expect(first.stopped).toBe(false);
 
 		// A new listen while the old session still runs ends the old one first.
-		const h2 = listen({ lang: 'es', gentle: true });
+		const h2 = listen({ lang: 'es', perTap: true });
 		expect(first.aborted).toBe(true);
 		const second = FakeRec.last;
 		expect(second).not.toBe(first);
@@ -83,10 +83,10 @@ describe('listen', () => {
 		expect(second.aborted).toBe(false);
 		second.onend?.();
 	});
-	it('gentle mode gives up when the mic never starts', async () => {
+	it('iOS mode gives up when the mic never starts', async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
-		const h = listen({ lang: 'es', gentle: true });
+		const h = listen({ lang: 'es', perTap: true });
 		await vi.advanceTimersByTimeAsync(6100);
 		expect(await h.done).toEqual({ ok: false, error: 'no-audio' });
 		FakeRec.last.onend?.();
@@ -96,6 +96,18 @@ describe('listen', () => {
 		const h = listen({ lang: 'es' });
 		FakeRec.last.onerror?.({ error: 'audio-capture', message: 'Source is muted' } as never);
 		expect(await h.done).toEqual({ ok: false, error: 'muted' });
+	});
+	it('stops speech output before listening', async () => {
+		const cancel = vi.fn();
+		vi.stubGlobal('speechSynthesis', { speaking: true, pending: false, cancel });
+		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
+		for (const perTap of [true, false]) {
+			cancel.mockClear();
+			const h = listen({ lang: 'es', perTap });
+			expect(cancel).toHaveBeenCalledTimes(1);
+			h.abort('test');
+			FakeRec.last.onend?.();
+		}
 	});
 	it('is unsupported without recognition', async () => {
 		vi.stubGlobal('window', {});
@@ -277,11 +289,11 @@ describe('createHandsFree', () => {
 		hf.stop();
 	});
 
-	it('listens on its own and falls back to a tap after a miss', async () => {
+	it('iOS: listens once from the start tap, then only from a tap, three turns in a row', async () => {
 		const outcomes: ListenOutcome[] = [
-			{ ok: true, text: 'hola' },
-			{ ok: false, error: 'no-speech' },
-			{ ok: true, text: 'bien' }
+			{ ok: true, text: 'uno' },
+			{ ok: true, text: 'dos' },
+			{ ok: true, text: 'tres' }
 		];
 		const listenFn = vi.fn(() => handle(outcomes.shift() ?? 'hang'));
 		const spoken: string[] = [];
@@ -289,18 +301,43 @@ describe('createHandsFree', () => {
 			listen: listenFn,
 			respond: async (t) => `re:${t}`,
 			speak: async (t) => void spoken.push(t),
-			tapToListen: true
+			listenOnTap: true
 		});
 		hf.start();
-		// After the reply it listens on its own; that hears nothing, so it waits for a tap.
+		expect(listenFn).toHaveBeenCalledTimes(1);
+		for (const [n, word] of [
+			[2, 'dos'],
+			[3, 'tres']
+		] as const) {
+			await vi.waitFor(() => expect(hf.state()).toBe('tap'));
+			// Never restarts on its own.
+			await tick();
+			expect(listenFn).toHaveBeenCalledTimes(n - 1);
+			hf.talk();
+			expect(listenFn).toHaveBeenCalledTimes(n);
+			await vi.waitFor(() => expect(spoken).toContain(`re:${word}`));
+		}
 		await vi.waitFor(() => expect(hf.state()).toBe('tap'));
-		expect(listenFn).toHaveBeenCalledTimes(2);
-		expect(spoken).toEqual(['re:hola']);
+		expect(spoken).toEqual(['re:uno', 're:dos', 're:tres']);
+		hf.stop();
+		expect(hf.state()).toBe('idle');
+	});
+
+	it('iOS: waits for a tap after speaking the first reply and after a miss', async () => {
+		const outcomes: ListenOutcome[] = [{ ok: false, error: 'no-speech' }];
+		const listenFn = vi.fn(() => handle(outcomes.shift() ?? 'hang'));
+		const hf = createHandsFree({
+			listen: listenFn,
+			respond: async () => '',
+			speak: async () => {},
+			listenOnTap: true
+		});
+		hf.start('hola');
+		await vi.waitFor(() => expect(hf.state()).toBe('tap'));
+		expect(listenFn).not.toHaveBeenCalled();
 		hf.talk();
-		expect(listenFn).toHaveBeenCalledTimes(3);
-		await vi.waitFor(() => expect(spoken).toEqual(['re:hola', 're:bien']));
-		// After a good turn it tries on its own again.
-		await vi.waitFor(() => expect(listenFn).toHaveBeenCalledTimes(4));
+		await vi.waitFor(() => expect(hf.state()).toBe('tap'));
+		expect(listenFn).toHaveBeenCalledTimes(1);
 		hf.stop();
 	});
 
