@@ -3,6 +3,8 @@ import type { GisApi, GisTokenClient, GisTokenResponse } from './gis';
 
 /** Only files the app creates. */
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+/** Read any Doc the user can open. Asked for only when importing a Doc. */
+export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 export const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 
 /** Refresh this long before the token expires. */
@@ -153,7 +155,50 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		return p;
 	}
 
+	const extra = new Map<string, { token: string; expiresAt: number }>();
+
+	/**
+	 * A token that also covers `scope`, for features that need more than sync
+	 * (e.g. reading a Doc). Asked for on demand, never at sign-in. The first call
+	 * shows Google's consent popup, so call it from a user tap. Cached in memory.
+	 */
+	async function getScopedToken(scope: string): Promise<string> {
+		const cached = extra.get(scope);
+		if (cached && now() < cached.expiresAt - EXPIRY_MARGIN_MS) return cached.token;
+		const clientId = readClientId();
+		if (!clientId) throw new GoogleError('auth-needed', 'Google client ID is not set');
+		const api = gis ?? (await loadGis());
+		return new Promise<string>((resolve, reject) => {
+			const scoped = api.accounts.oauth2.initTokenClient({
+				client_id: clientId,
+				scope,
+				include_granted_scopes: true,
+				callback: (response) => {
+					if (response.error || !response.access_token) {
+						reject(
+							new GoogleError(
+								'auth-needed',
+								response.error_description ?? response.error ?? 'No token'
+							)
+						);
+						return;
+					}
+					const token = response.access_token;
+					extra.set(scope, {
+						token,
+						expiresAt: now() + Number(response.expires_in ?? 3600) * 1000
+					});
+					resolve(token);
+				},
+				error_callback: (err) => reject(new GoogleError('auth-needed', err.message ?? err.type))
+			});
+			// Granted before: no consent screen, Google just returns a token.
+			scoped.requestAccessToken({ prompt: extra.has(scope) ? SILENT : '' });
+		});
+	}
+
 	return {
+		getScopedToken,
 		get status() {
 			return status;
 		},
@@ -210,6 +255,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			token = null;
 			expiresAt = 0;
 			if (old && gis) gis.accounts.oauth2.revoke(old);
+			extra.clear();
 			await flag.set(false);
 			setStatus('disconnected');
 		}
