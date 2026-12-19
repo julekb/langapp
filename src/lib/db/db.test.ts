@@ -320,6 +320,22 @@ describe('writing attempts', () => {
 		expect(await repos.writingAttempts.get(a.id)).toBeNull();
 		expect(await repos.writingAttempts.list()).toEqual([]);
 	});
+
+	it('softDelete hides the attempt, keeps the row, and reports whether it changed anything', async () => {
+		const a = await repos.writingAttempts.create({ kind: 'gap', prompt: 'p', answer: 'a' });
+		const b = await repos.writingAttempts.create({ kind: 'free', prompt: 'q', answer: 'b' });
+		clock = 3000;
+		expect(await repos.writingAttempts.softDelete(a.id)).toBe(true);
+		expect(await repos.writingAttempts.softDelete(a.id)).toBe(false);
+		expect(await repos.writingAttempts.softDelete('missing')).toBe(false);
+		expect(await repos.writingAttempts.get(a.id)).toBeNull();
+		expect((await repos.writingAttempts.list()).map((x) => x.id)).toEqual([b.id]);
+		const row = await db.all<{ deleted_at: number; updated_at: number }>(
+			'SELECT deleted_at, updated_at FROM writing_attempts WHERE id = ?',
+			[a.id]
+		);
+		expect(row).toEqual([{ deleted_at: 3000, updated_at: 3000 }]);
+	});
 });
 
 describe('card state', () => {
@@ -397,6 +413,14 @@ describe('settings and meta', () => {
 		await repos.meta.set('last_sync', '123');
 		await repos.meta.set('last_sync', '456');
 		expect(await repos.meta.get('last_sync')).toBe('456');
+	});
+
+	it('meta delete removes the row and ignores missing keys', async () => {
+		await repos.meta.set('ai_api_key', 'sk-x');
+		await repos.meta.delete('ai_api_key');
+		expect(await repos.meta.get('ai_api_key')).toBeNull();
+		await expect(repos.meta.delete('ai_api_key')).resolves.toBeUndefined();
+		expect(await db.all("SELECT key FROM local_meta WHERE key = 'ai_api_key'")).toEqual([]);
 	});
 });
 

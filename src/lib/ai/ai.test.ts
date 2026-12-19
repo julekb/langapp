@@ -182,6 +182,12 @@ describe('api key', () => {
 		);
 		await removeApiKey(repos);
 		expect(await getApiKey(repos)).toBeNull();
+		expect(await repos.meta.get('ai_api_key')).toBeNull();
+	});
+
+	it('treats a stored empty string as no key', async () => {
+		await repos.meta.set('ai_api_key', '');
+		expect(await getApiKey(repos)).toBeNull();
 	});
 });
 

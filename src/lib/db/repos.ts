@@ -321,6 +321,11 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 				 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 				[key, value]
 			);
+		},
+
+		/** Removes the key. Missing keys are ignored. */
+		async delete(key: string): Promise<void> {
+			await db.run('DELETE FROM local_meta WHERE key = ?', [key]);
 		}
 	};
 
@@ -494,6 +499,16 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 					[limit]
 				)
 			).map(toAttempt);
+		},
+
+		/** Soft delete. Returns false when there was nothing to delete. */
+		async softDelete(id: string): Promise<boolean> {
+			const t = now();
+			const changed = await db.run(
+				'UPDATE writing_attempts SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+				[t, t, id]
+			);
+			return changed > 0;
 		},
 
 		async get(id: string): Promise<WritingAttempt | null> {

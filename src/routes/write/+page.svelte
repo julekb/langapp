@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { isAiError } from '#lib/ai/index.js';
 	import type { Topic, WritingAttempt } from '#lib/db/index.js';
 	import {
 		checkAnswer,
+		deleteAttempt,
 		EXERCISE_KINDS,
 		generateExercise,
 		isExerciseKind,
@@ -24,20 +26,26 @@
 	let correction = $state<Correction | null>(null);
 	let busy = $state<'' | 'exercise' | 'check'>('');
 	let error = $state('');
-	let preselected = false;
+
+	/** `?topic=<id>` from Today. Changes when another topic link is opened while on /write. */
+	let requestedTopic = $derived(page.url.searchParams.get('topic'));
+	let appliedTopic: string | null = null;
 
 	const message = (e: unknown) =>
 		isAiError(e) ? e.message : e instanceof Error ? e.message : String(e);
 
+	/** Preselects the requested topic once per request, if it exists. */
+	function applyRequestedTopic() {
+		const id = requestedTopic;
+		if (!id || id === appliedTopic || !topics.some((t) => t.id === id)) return;
+		appliedTopic = id;
+		topicId = id;
+	}
+
 	async function refresh() {
 		try {
 			[topics, recent] = await Promise.all([listTopics(), listRecentAttempts(10)]);
-			if (!preselected) {
-				// Opened from Today with ?topic=<id>: preselect that topic once, if it exists.
-				preselected = true;
-				const requested = page.url.searchParams.get('topic');
-				if (requested && topics.some((t) => t.id === requested)) topicId = requested;
-			}
+			applyRequestedTopic();
 		} catch (e) {
 			error = message(e);
 		}
@@ -46,6 +54,23 @@
 	$effect(() => {
 		refresh();
 	});
+
+	// Runs on arrival and again whenever ?topic= changes while already on /write.
+	$effect(() => {
+		void requestedTopic;
+		appliedTopic = null;
+		untrack(applyRequestedTopic);
+	});
+
+	async function remove(id: string) {
+		error = '';
+		try {
+			await deleteAttempt(id);
+			await refresh();
+		} catch (e) {
+			error = message(e);
+		}
+	}
 
 	async function newExercise() {
 		busy = 'exercise';
@@ -181,6 +206,23 @@
 					<span class="kind">{kindLabel(a.kind)}</span>
 					<span class="secondary">{dateFormat.format(a.created_at)}</span>
 					<span class="count">{summary(a)}</span>
+					<button
+						type="button"
+						class="delete"
+						aria-label="Delete {kindLabel(a.kind)} attempt from {dateFormat.format(a.created_at)}"
+						onclick={() => remove(a.id)}
+					>
+						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+							<path
+								d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.5"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
+					</button>
 				</li>
 			{/each}
 		</ul>
@@ -274,5 +316,15 @@
 	.count {
 		min-width: 80px;
 		text-align: right;
+	}
+	.delete {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--text-secondary);
 	}
 </style>
