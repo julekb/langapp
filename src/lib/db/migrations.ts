@@ -61,6 +61,45 @@ CREATE TABLE settings (
 	value TEXT NOT NULL,
 	updated_at INTEGER NOT NULL
 );
+`,
+	// Version 2: notes, topics and writing attempts.
+	`
+CREATE TABLE notes (
+	id TEXT PRIMARY KEY,
+	title TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT 'paste',
+	text TEXT NOT NULL,
+	class_date INTEGER,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	deleted_at INTEGER
+);
+CREATE INDEX notes_updated_at ON notes(updated_at);
+
+CREATE TABLE topics (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	summary TEXT NOT NULL DEFAULT '',
+	examples TEXT NOT NULL DEFAULT '[]',
+	note_id TEXT,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	deleted_at INTEGER
+);
+CREATE INDEX topics_updated_at ON topics(updated_at);
+CREATE INDEX topics_note ON topics(note_id);
+
+CREATE TABLE writing_attempts (
+	id TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	prompt TEXT NOT NULL,
+	answer TEXT NOT NULL,
+	feedback TEXT NOT NULL DEFAULT 'null',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	deleted_at INTEGER
+);
+CREATE INDEX writing_attempts_updated_at ON writing_attempts(updated_at);
 `
 ];
 

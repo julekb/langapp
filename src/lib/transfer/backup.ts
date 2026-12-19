@@ -4,7 +4,15 @@ import { toCsv } from './csv';
 import { IMPORT_FIELDS } from './import';
 
 /** The tables that hold user data. `local_meta` stays on the device. */
-const DATA_TABLES = ['cards', 'card_state', 'review_logs', 'settings'] as const;
+const DATA_TABLES = [
+	'cards',
+	'card_state',
+	'review_logs',
+	'settings',
+	'notes',
+	'topics',
+	'writing_attempts'
+] as const;
 
 const SQLITE_MAGIC = 'SQLite format 3\0';
 

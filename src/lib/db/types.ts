@@ -76,6 +76,55 @@ export interface ReviewLog {
 export type ReviewLogInput = Omit<ReviewLog, 'id' | 'device_id'> &
 	Partial<Pick<ReviewLog, 'id' | 'device_id'>>;
 
+export interface Note {
+	id: string;
+	title: string;
+	/** 'paste' or a Google Doc URL. */
+	source: string;
+	text: string;
+	/** Class date, epoch ms, or null. */
+	class_date: number | null;
+	created_at: number;
+	updated_at: number;
+	deleted_at: number | null;
+}
+
+export type NoteInput = Pick<Note, 'title' | 'text'> & Partial<Pick<Note, 'source' | 'class_date'>>;
+
+export type NotePatch = Partial<NoteInput>;
+
+export interface Topic {
+	id: string;
+	name: string;
+	summary: string;
+	examples: string[];
+	note_id: string | null;
+	created_at: number;
+	updated_at: number;
+	deleted_at: number | null;
+}
+
+export type TopicInput = Pick<Topic, 'name'> &
+	Partial<Pick<Topic, 'summary' | 'examples' | 'note_id'>>;
+
+export type TopicPatch = Partial<TopicInput>;
+
+/** `kind`: free writing, fill the gap, transform or fix the error. */
+export interface WritingAttempt {
+	id: string;
+	kind: string;
+	prompt: string;
+	answer: string;
+	/** The correction returned by the AI; null when none was stored. */
+	feedback: unknown;
+	created_at: number;
+	updated_at: number;
+	deleted_at: number | null;
+}
+
+export type WritingAttemptInput = Pick<WritingAttempt, 'kind' | 'prompt' | 'answer'> &
+	Partial<Pick<WritingAttempt, 'feedback'>>;
+
 export interface SettingRow {
 	key: string;
 	value: unknown;
