@@ -1,7 +1,7 @@
 import { getRepos } from '../db/index';
 import { appIdFromClientId, createGoogleConfig } from './config';
 import { createGoogleAuth, type ConnectedFlagStore } from './auth';
-import { createDriveClient } from './drive';
+import { createDriveClient, type DriveClient } from './drive';
 import { pickFolder, pickerConfigured, type PickedFolder } from './picker';
 
 export * from './auth';
@@ -27,10 +27,27 @@ const localStorageFlag: ConnectedFlagStore = {
 /** Client ID and API key, pasted in Settings and stored in `local_meta`. */
 export const googleConfig = createGoogleConfig(async () => (await getRepos()).meta);
 
+const HINT_KEY = 'langapp.google.hint';
+
+/** Account email, remembered so silent sign-in can pick the same account. */
+const localStorageHint = {
+	get: () => globalThis.localStorage?.getItem(HINT_KEY) ?? null,
+	set: (hint: string) => globalThis.localStorage?.setItem(HINT_KEY, hint)
+};
+
 /** App-wide instances. */
 export const googleAuth = createGoogleAuth({
 	clientId: () => googleConfig.current.clientId,
-	flag: localStorageFlag
+	flag: localStorageFlag,
+	hint: localStorageHint,
+	onToken: () => {
+		if (localStorageHint.get()) return;
+		// First token on this device: learn which account it is.
+		void drive
+			.getUserEmail()
+			.then((email) => email && localStorageHint.set(email))
+			.catch(() => {});
+	}
 });
 
 const FOLDER_ID_KEY = 'drive_folder_id';
@@ -64,7 +81,7 @@ export const googlePicker = {
 	}
 };
 
-export const drive = createDriveClient({
+export const drive: DriveClient = createDriveClient({
 	getFolderId: async () => (await getChosenFolder())?.id ?? null,
 	getToken: () => googleAuth.getToken(),
 	refreshToken: () => googleAuth.refreshToken()

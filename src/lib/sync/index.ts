@@ -38,6 +38,10 @@ export function requestSync(): void {
 export function startAutoSync(): () => void {
 	const onHidden = () => {
 		if (document.visibilityState === 'hidden') requestSync();
+		else if (googleAuth.status === 'needs-reconnect') {
+			// Back in the app: try a silent sign-in again before asking for a tap.
+			void googleAuth.restore().then(requestSync);
+		}
 	};
 	document.addEventListener('visibilitychange', onHidden);
 	window.addEventListener('online', requestSync);
