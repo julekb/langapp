@@ -154,3 +154,15 @@ test('Voice section: save each option and keep it after reload', async ({ page }
 	await expect(page.getByLabel('Speech rate')).toHaveValue('1.2');
 	await expect(page.getByLabel('Hands-free pause before sending')).toHaveValue('1500');
 });
+
+test('target retention has an info point', async ({ page }) => {
+	await page.goto('/settings');
+	const info = page.getByRole('button', { name: 'About target retention' });
+	await expect(info).toHaveAttribute('aria-expanded', 'false');
+	await expect(page.getByText(/About 90% is a good balance/)).toBeHidden();
+	await info.click();
+	await expect(info).toHaveAttribute('aria-expanded', 'true');
+	await expect(page.getByText(/About 90% is a good balance/)).toBeVisible();
+	await info.click();
+	await expect(page.getByText(/About 90% is a good balance/)).toBeHidden();
+});

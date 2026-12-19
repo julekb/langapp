@@ -69,6 +69,7 @@
 	let saveError = $state('');
 	let saved = $state(false);
 
+	let retentionInfoOpen = $state(false);
 	let googleStatus = $state<AuthStatus>(googleAuth.status);
 	let googleMessage = $state('');
 	let clientIdInput = $state('');
@@ -406,9 +407,28 @@
 			</div>
 			<div class="row stacked">
 				<div class="row-top">
-					<label for="retention">Target retention</label>
+					<span class="label-with-info">
+						<label for="retention">Target retention</label>
+						<button
+							type="button"
+							class="info"
+							aria-label="About target retention"
+							aria-expanded={retentionInfoOpen}
+							aria-controls="retention-info"
+							onclick={() => (retentionInfoOpen = !retentionInfoOpen)}
+						>
+							i
+						</button>
+					</span>
 					<span class="value">{percent(settings.retention)}</span>
 				</div>
+				{#if retentionInfoOpen}
+					<p id="retention-info" class="info-text">
+						How many cards you want to still remember when they come up for review. Higher means you
+						review more often and remember more; lower means fewer reviews but more forgetting.
+						About 90% is a good balance.
+					</p>
+				{/if}
 				<input
 					id="retention"
 					type="range"
@@ -767,6 +787,30 @@
 		accent-color: var(--primary);
 	}
 	.value,
+	.label-with-info {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.info {
+		width: 22px;
+		height: 22px;
+		min-height: 0;
+		padding: 0;
+		border-radius: 50%;
+		border: 1px solid var(--text-secondary);
+		background: none;
+		color: var(--text-secondary);
+		font:
+			italic 600 13px/1 Georgia,
+			serif;
+		cursor: pointer;
+	}
+	.info-text {
+		margin: 0;
+		font-size: 14px;
+		color: var(--text-secondary);
+	}
 	.help {
 		margin: 0 16px 16px;
 		font-size: 15px;
