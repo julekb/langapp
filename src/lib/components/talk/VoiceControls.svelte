@@ -215,9 +215,7 @@
 					Stop
 				</button>
 				{#if ios}
-					<p class="secondary hint" data-testid="hf-sound-hint">
-						No sound? Turn up the volume and check the silent switch.
-					</p>
+					<p class="secondary hint" data-testid="hf-sound-hint">No sound? Turn up the volume.</p>
 				{/if}
 			</div>
 		{:else}
