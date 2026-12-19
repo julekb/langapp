@@ -95,6 +95,23 @@ describe('listen', () => {
 		expect(FakeRec.last.aborted).toBe(false);
 		FakeRec.last.onend?.();
 	});
+	it('gentle mode uses one continuous session and handles one growing result', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
+		const h = listen({ lang: 'es', silenceMs: 300, gentle: true });
+		await vi.advanceTimersByTimeAsync(0);
+		const rec = FakeRec.last;
+		expect(rec.continuous).toBe(true);
+		rec.say('buenos días');
+		await vi.advanceTimersByTimeAsync(400);
+		expect(await h.done).toEqual({ ok: true, text: 'buenos días' });
+		const h2 = listen({ lang: 'es', silenceMs: 300, gentle: true });
+		await vi.advanceTimersByTimeAsync(0);
+		rec.say('buenos días, me llamo Ana');
+		await vi.advanceTimersByTimeAsync(400);
+		expect(await h2.done).toEqual({ ok: true, text: 'me llamo Ana' });
+		rec.onend?.();
+	});
 	it('settles on an error without waiting for onend, and reports a muted mic', async () => {
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
 		const h = listen({ lang: 'es' });
@@ -263,6 +280,21 @@ describe('createHandsFree', () => {
 		await vi.waitFor(() => expect(listenFn).toHaveBeenCalledTimes(2));
 		expect(hf.state()).toBe('listening');
 		expect(onError).not.toHaveBeenCalled();
+		hf.stop();
+	});
+
+	it('speaks the first text before listening', async () => {
+		const order: string[] = [];
+		const hf = createHandsFree({
+			listen: () => {
+				order.push('listen');
+				return handle('hang');
+			},
+			respond: async () => '',
+			speak: async (t) => void order.push(`speak:${t}`)
+		});
+		hf.start('hola');
+		await vi.waitFor(() => expect(order).toEqual(['speak:hola', 'listen']));
 		hf.stop();
 	});
 

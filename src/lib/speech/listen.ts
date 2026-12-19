@@ -83,12 +83,10 @@ export const AFTER_CUE_MS = 350;
 
 const textOf = (e: EventLike, from: number) => {
 	let t = '';
-	let final = false;
-	for (let i = from; i < e.results.length; i++) {
-		t += e.results[i][0]?.transcript ?? '';
-		final ||= !!e.results[i].isFinal;
-	}
-	return { text: t.trim(), final };
+	for (let i = from; i < e.results.length; i++) t += e.results[i][0]?.transcript ?? '';
+	// Final when the newest result is final (earlier phrases of a continuous session are too).
+	const last = e.results.length > from ? e.results[e.results.length - 1] : null;
+	return { text: t.trim(), final: !!last?.isFinal };
 };
 
 /**
@@ -192,6 +190,8 @@ interface Consumer {
 	id: number;
 	/** Results before this index belong to an earlier listen. */
 	offset: number;
+	/** Transcript of the session when this listen joined (Safari may grow one result). */
+	base: string;
 	text: string;
 	timer?: ReturnType<typeof setTimeout>;
 	settle(o: ListenOutcome, why: string): void;
@@ -204,18 +204,20 @@ interface Session {
 	rec: RecLike;
 	ended: boolean;
 	resultCount: number;
+	/** Whole transcript so far. */
+	transcript: string;
 	consumer: Consumer | null;
 	say(level: 'info' | 'warn', msg: string): void;
 }
 
 /** The recognition session the browser is running (gentle mode). Never cut, only joined. */
 let current: Session | null = null;
-/** A session older than this is treated as stuck and no longer joined (ms). */
-export const MAX_SESSION_MS = 45_000;
+/** A session that has heard nothing for this long is treated as stuck and not joined (ms). */
+export const MAX_SILENT_SESSION_MS = 120_000;
 /** Read through a function so TypeScript doesn't narrow it across awaits. */
 const running = (): Session | null => current;
 const joinable = (s: Session | null): s is Session =>
-	!!s && !s.ended && Date.now() - s.t0 < MAX_SESSION_MS;
+	!!s && !s.ended && (s.resultCount > 0 || Date.now() - s.t0 < MAX_SILENT_SESSION_MS);
 
 function startSession(opts: ListenOpts, Ctor: Ctor): Session {
 	const id = ++sessionCount;
@@ -227,12 +229,14 @@ function startSession(opts: ListenOpts, Ctor: Ctor): Session {
 		rec,
 		ended: false,
 		resultCount: 0,
+		transcript: '',
 		consumer: null,
 		say: (level, msg) => log(level, 'speech', `#${id} +${Date.now() - t0}ms ${msg}`)
 	};
 	const { say } = session;
 	rec.lang = opts.lang;
-	rec.continuous = false;
+	// One long session: on iOS, sessions after the first often stay deaf (WebKit bug 321436).
+	rec.continuous = true;
 	rec.interimResults = true;
 	rec.maxAlternatives = 1;
 	rec.onstart = () => say('info', 'started');
@@ -241,9 +245,15 @@ function startSession(opts: ListenOpts, Ctor: Ctor): Session {
 	rec.onspeechend = () => say('info', 'speech ended');
 	rec.onresult = (e) => {
 		session.resultCount = e.results.length;
+		const all = textOf(e, 0);
+		session.transcript = all.text;
 		const c = session.consumer;
 		if (!c) return;
-		const r = textOf(e, c.offset);
+		// Prefer cutting off what was said before this listen joined; fall back to result index.
+		const r =
+			c.base && all.text.startsWith(c.base)
+				? { text: all.text.slice(c.base.length).replace(/^[\s,.;:]+/, ''), final: all.final }
+				: textOf(e, c.offset);
 		if (r.text) c.onResult(r.text, r.final);
 	};
 	rec.onerror = (e) => {
@@ -297,6 +307,7 @@ function listenGentle(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 	const consumer: Consumer = {
 		id: cid,
 		offset: 0,
+		base: '',
 		text: '',
 		settle(o, why) {
 			if (settled) return;
@@ -326,6 +337,7 @@ function listenGentle(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 		if (joinable(running())) {
 			session = running()!;
 			consumer.offset = session.resultCount;
+			consumer.base = session.transcript;
 			session.consumer?.settle({ ok: false, error: 'aborted' }, 'replaced by a new listen');
 			session.consumer = consumer;
 			say('info', `joined running session #${session.id}`);
@@ -342,6 +354,7 @@ function listenGentle(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 		if (joinable(running())) {
 			session = running()!;
 			consumer.offset = session.resultCount;
+			consumer.base = session.transcript;
 			session.consumer?.settle({ ok: false, error: 'aborted' }, 'replaced by a new listen');
 		} else {
 			const stuck = running();
