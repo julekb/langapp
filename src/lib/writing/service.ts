@@ -24,6 +24,12 @@ export async function listRecentAttempts(limit = 10): Promise<WritingAttempt[]> 
 	return writingAttempts.list(limit);
 }
 
+/** Soft deletes an attempt. Returns false when it was already gone. */
+export async function deleteAttempt(id: string): Promise<boolean> {
+	const { writingAttempts } = await getRepos();
+	return writingAttempts.softDelete(id);
+}
+
 /** Fronts of cards due now (oldest first), for the exercise to reuse. */
 async function dueWords(now: number): Promise<string[]> {
 	const { cards, cardState } = await getRepos();

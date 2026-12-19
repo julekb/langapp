@@ -38,6 +38,10 @@ test('Write: exercise, answer, check, attempt saved in Recent', async ({ page })
 	const recent = page.getByTestId('recent');
 	await expect(recent).toContainText('Fill the gap');
 	await expect(recent).toContainText('1 mistake');
+
+	await page.getByRole('button', { name: /^Delete Fill the gap attempt/ }).click();
+	await expect(page.getByText('No attempts yet.')).toBeVisible();
+	await expect(recent).toHaveCount(0);
 });
 
 test('Write: AI errors show a plain message', async ({ page }) => {

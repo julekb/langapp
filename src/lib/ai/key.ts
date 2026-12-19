@@ -15,7 +15,7 @@ export async function setApiKey(repos: MetaRepos, key: string): Promise<void> {
 	await repos.meta.set(API_KEY_META_KEY, key.trim());
 }
 
-/** Clears the key (stored as an empty string; `getApiKey` then returns null). */
+/** Clears the key by deleting its row; `getApiKey` then returns null. */
 export async function removeApiKey(repos: MetaRepos): Promise<void> {
-	await repos.meta.set(API_KEY_META_KEY, '');
+	await repos.meta.delete(API_KEY_META_KEY);
 }
