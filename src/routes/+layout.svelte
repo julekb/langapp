@@ -6,6 +6,7 @@
 	import ReconnectBanner from '#lib/components/ReconnectBanner.svelte';
 	import { startAutoSync } from '#lib/sync/index.js';
 	import { installGlobalLogging, logInfo } from '#lib/debug/index.js';
+	import { requestPersistence } from '#lib/storage/browser.js';
 
 	let { children } = $props();
 
@@ -13,7 +14,11 @@
 	afterNavigate(({ to }) => {
 		if (to?.url) logInfo('nav', to.url.pathname);
 	});
-	onMount(() => startAutoSync());
+	onMount(() => {
+		// Ask the browser to keep our data (Safari may otherwise clear it).
+		void requestPersistence();
+		return startAutoSync();
+	});
 </script>
 
 <ReconnectBanner />

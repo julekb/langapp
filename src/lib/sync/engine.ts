@@ -155,6 +155,18 @@ export function createSyncEngine(options: SyncEngineOptions) {
 			const at = Number(await meta.get(META_SYNCED_AT));
 			if (at && status.kind === 'idle') setStatus({ kind: 'synced', at });
 		},
+		/** True while a sync runs. */
+		get busy() {
+			return running !== null;
+		},
+		/** When Drive last had all local changes (epoch ms), or 0. */
+		async lastSyncedAt(): Promise<number> {
+			return Number(await meta.get(META_SYNCED_AT)) || 0;
+		},
+		/** Local changes not yet uploaded to Drive (they wait here until the next sync). */
+		async hasLocalChanges(): Promise<boolean> {
+			return hasChangesSince(db, Number((await meta.get(META_MARKER)) ?? 0));
+		},
 		/** Sync now. Calls made while a sync runs share it. Never throws. */
 		sync(): Promise<SyncResult> {
 			running ??= run().finally(() => (running = null));

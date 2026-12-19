@@ -279,6 +279,39 @@ describe('sync engine', () => {
 		expect(a.engine.status.kind).toBe('needs-reconnect');
 	});
 
+	it('keeps changes made while sync is paused and uploads them after Reconnect', async () => {
+		const { drive, a, b } = await twoDevices();
+		expect(await a.engine.hasLocalChanges()).toBe(false);
+		expect(await a.engine.lastSyncedAt()).toBe(2000);
+
+		// Token expired: every sync fails until Reconnect, but changes are saved locally.
+		const find = drive.client.find;
+		drive.client.find = async () => {
+			throw new GoogleError('auth-needed', 'expired');
+		};
+		a.setNow(3000);
+		await a.repos.cards.create({ front: 'adiós', back: 'bye' }, 'c2');
+		a.setNow(3500);
+		await a.repos.cards.create({ front: 'gato', back: 'cat' }, 'c3');
+		expect(await a.engine.sync()).toBe('failed');
+		expect(a.engine.status.kind).toBe('needs-reconnect');
+		expect(await a.engine.hasLocalChanges()).toBe(true);
+		expect(await a.engine.lastSyncedAt()).toBe(2000);
+
+		// Reconnect: the next sync uploads both queued changes.
+		drive.client.find = find;
+		a.setNow(4000);
+		expect(await a.engine.sync()).toBe('synced');
+		expect(await a.engine.hasLocalChanges()).toBe(false);
+		expect(await a.engine.lastSyncedAt()).toBe(4000);
+		b.setNow(4100);
+		await b.engine.sync();
+		const fronts = (await b.db.all<{ front: string }>('SELECT front FROM cards ORDER BY id')).map(
+			(r) => r.front
+		);
+		expect(fronts).toEqual(['hola', 'adiós', 'gato']);
+	});
+
 	it('skips quietly when not connected', async () => {
 		const drive = fakeDrive();
 		const db = await openTestDb();

@@ -25,6 +25,9 @@ const localStorageFlag: ConnectedFlagStore = {
 	}
 };
 
+/** True when Google was connected on this device (even if it now needs Reconnect). */
+export const googleWasConnected = () => localStorageFlag.get() === true;
+
 /** Client ID, pasted in Settings and stored in `local_meta`. */
 export const googleConfig = createGoogleConfig(async () => (await getRepos()).meta);
 
