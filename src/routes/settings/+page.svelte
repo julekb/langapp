@@ -28,16 +28,22 @@
 	import pkg from '../../../package.json';
 	import {
 		DEFAULT_SETTINGS,
+		DEFAULT_VOICE_SETTINGS,
 		LEVELS,
 		NATIVE_LANGUAGE_CODES,
 		NEW_PER_DAY_MAX,
 		NEW_PER_DAY_MIN,
 		RETENTION_MAX,
 		RETENTION_MIN,
+		getVoiceSettings,
 		readSettings,
+		setVoiceSetting,
 		writeSetting,
 		type AppSettings,
-		type Level
+		type Level,
+		type SilenceMs,
+		type VoiceSettingKey,
+		type VoiceSettings
 	} from '#lib/settings/index.js';
 
 	const languageNames: Record<string, string> = {
@@ -65,6 +71,18 @@
 	let keyMessage = $state('');
 	let keyBusy = $state(false);
 	let models = $state<Record<AiTask, AiModel>>({ ...DEFAULT_MODELS });
+
+	let voice = $state<VoiceSettings>({ ...DEFAULT_VOICE_SETTINGS });
+	const speechRateOptions = [
+		{ label: 'Slower', value: 0.8 },
+		{ label: 'Normal', value: 1 },
+		{ label: 'Faster', value: 1.2 }
+	];
+	const silenceOptions: { label: string; value: SilenceMs }[] = [
+		{ label: '1.5 s', value: 1500 },
+		{ label: '2 s', value: 2000 },
+		{ label: '3 s', value: 3000 }
+	];
 
 	const taskLabels: Record<AiTask, string> = {
 		notesImport: 'Notes import',
@@ -131,6 +149,7 @@
 				memoryOnly = await isMemoryOnly();
 				hasKey = !!(await getApiKey(repos));
 				models = await getModels(repos);
+				voice = await getVoiceSettings(repos);
 			} catch (e) {
 				saveError = `Could not load settings: ${e instanceof Error ? e.message : String(e)}`;
 			} finally {
@@ -205,6 +224,18 @@
 		saved = false;
 		try {
 			models[task] = await setModel(repos, task, value);
+			saved = true;
+		} catch (e) {
+			saveError = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	async function saveVoice<K extends VoiceSettingKey>(key: K, value: VoiceSettings[K]) {
+		if (!repos) return;
+		saveError = '';
+		saved = false;
+		try {
+			voice[key] = await setVoiceSetting(repos, key, value);
 			saved = true;
 		} catch (e) {
 			saveError = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
@@ -489,6 +520,51 @@
 		</p>
 	</section>
 
+	<section aria-labelledby="voice-heading">
+		<h2 id="voice-heading">Voice</h2>
+		<div class="rows">
+			<div class="row">
+				<label for="speak-replies">Speak replies</label>
+				<input
+					id="speak-replies"
+					type="checkbox"
+					disabled={!loaded}
+					checked={voice.speakReplies}
+					onchange={(e) => saveVoice('speakReplies', e.currentTarget.checked)}
+				/>
+			</div>
+			<div class="row">
+				<label for="speech-rate">Speech rate</label>
+				<select
+					id="speech-rate"
+					disabled={!loaded}
+					value={String(voice.speechRate)}
+					onchange={(e) => saveVoice('speechRate', Number(e.currentTarget.value))}
+				>
+					{#each speechRateOptions as o (o.label)}
+						<option value={String(o.value)}>{o.label}</option>
+					{/each}
+				</select>
+			</div>
+			<div class="row">
+				<label for="silence-ms">Hands-free pause before sending</label>
+				<select
+					id="silence-ms"
+					disabled={!loaded}
+					value={String(voice.silenceMs)}
+					onchange={(e) => saveVoice('silenceMs', Number(e.currentTarget.value) as SilenceMs)}
+				>
+					{#each silenceOptions as o (o.value)}
+						<option value={String(o.value)}>{o.label}</option>
+					{/each}
+				</select>
+			</div>
+		</div>
+		<p class="secondary">
+			Voice works best in Chrome. On iPhone, speech recognition may be unreliable.
+		</p>
+	</section>
+
 	<section aria-labelledby="data-heading">
 		<h2 id="data-heading">Data</h2>
 		{#if memoryOnly}
@@ -583,6 +659,12 @@
 	}
 	input[type='number'] {
 		width: 80px;
+	}
+	input[type='checkbox'] {
+		width: 24px;
+		height: 24px;
+		margin: 0;
+		accent-color: var(--primary);
 	}
 	input[type='range'] {
 		width: 100%;
