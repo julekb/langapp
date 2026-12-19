@@ -165,4 +165,5 @@ export interface SettingRow {
 	updated_at: number;
 }
 
-export type StorageMode = 'opfs' | 'memory';
+/** 'opfs': the main file. 'idb': running from the IndexedDB copy. 'memory': nothing persists. */
+export type StorageMode = 'opfs' | 'idb' | 'memory';

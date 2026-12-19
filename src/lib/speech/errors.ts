@@ -7,6 +7,10 @@ export function describeSpeechError(code: string): string | null {
 		case 'not-allowed':
 		case 'service-not-allowed':
 			return 'Microphone access is blocked. Allow the microphone and speech recognition for this site, then try again.';
+		case 'muted':
+			return 'iPhone has muted the microphone for this app (an iOS bug). Close the app fully (swipe it away) and open it again.';
+		case 'keeps-failing':
+			return 'Voice input keeps failing, so hands-free stopped. On iPhone this is an iOS bug: close the app fully (swipe it away) and open it again.';
 		case 'audio-capture':
 			return 'No microphone was found.';
 		case 'network':

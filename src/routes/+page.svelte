@@ -35,7 +35,7 @@
 			case 'offline':
 				return 'Offline';
 			case 'needs-reconnect':
-				return 'Reconnect Google in Settings';
+				return 'Sync paused. Tap Reconnect above';
 			case 'no-folder':
 				return 'Drive folder not found. Try again in Settings';
 			case 'error':

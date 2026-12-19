@@ -130,7 +130,11 @@
 				if (msg) note = msg;
 				else if (code !== 'no-speech' && code !== 'aborted') note = code;
 				// Fatal errors end the loop; the state callback below cleans up.
-				if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'unsupported')
+				if (
+					['not-allowed', 'service-not-allowed', 'unsupported', 'muted', 'keeps-failing'].includes(
+						code
+					)
+				)
 					stopHandsFree();
 			}
 		});

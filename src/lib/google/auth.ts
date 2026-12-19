@@ -26,6 +26,8 @@ export interface LoginHintStore {
 }
 
 export interface GoogleAuthOptions {
+	/** True where a token request without a user tap always fails (iOS blocks the window). */
+	needsTapForToken?: () => boolean;
 	hint?: LoginHintStore;
 	/** Called after each new token (e.g. to remember the account email). */
 	onToken?: (token: string) => void;
@@ -228,6 +230,14 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		/** On app start: if the user connected before, try to get a token without a popup. */
 		async restore(): Promise<AuthStatus> {
 			if (!readClientId() || !(await flag.get())) return status;
+			if (options.needsTapForToken?.()) {
+				// Google's silent sign-in still opens a window, which iOS blocks without a tap.
+				// Skip the doomed attempt: load the script so the Reconnect tap opens at once.
+				logInfo('google', 'Silent sign-in needs a tap on this device; showing Reconnect');
+				await getClient().catch(() => {});
+				setStatus('needs-reconnect');
+				return status;
+			}
 			try {
 				await request(SILENT);
 			} catch {

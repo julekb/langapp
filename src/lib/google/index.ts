@@ -1,3 +1,4 @@
+import { isIOS } from '../platform/index';
 import { getRepos } from '../db/index';
 import { createGoogleConfig } from './config';
 import { createGoogleAuth, DRIVE_READONLY_SCOPE, type ConnectedFlagStore } from './auth';
@@ -38,6 +39,7 @@ const localStorageHint = {
 /** App-wide instances. */
 export const googleAuth = createGoogleAuth({
 	clientId: () => googleConfig.current.clientId,
+	needsTapForToken: isIOS,
 	flag: localStorageFlag,
 	hint: localStorageHint,
 	onToken: () => {

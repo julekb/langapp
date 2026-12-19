@@ -23,8 +23,9 @@
 			try {
 				const db = await openMainDb();
 				extra['Storage'] =
-					(db.isMemoryOnly ? 'memory only' : 'persistent') +
-					(db.fallbackReason ? ` (${db.fallbackReason})` : '');
+					({ opfs: 'persistent (OPFS)', idb: 'IndexedDB copy', memory: 'memory only' } as const)[
+						db.storage
+					] + (db.fallbackReason ? ` (${db.fallbackReason})` : '');
 				extra['Storage persisted'] = String(await navigator.storage?.persisted?.());
 			} catch (e) {
 				extra['Storage'] = `error: ${e instanceof Error ? e.message : String(e)}`;
