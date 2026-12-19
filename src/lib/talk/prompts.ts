@@ -1,0 +1,114 @@
+/** Tutor system prompt for the Talk tab. Pure: topic material is loaded by `chat.ts`. */
+
+export type TopicKind = 'vocab' | 'grammar' | 'last_class' | 'checkin' | 'custom';
+export const TOPIC_KINDS: readonly TopicKind[] = [
+	'vocab',
+	'grammar',
+	'last_class',
+	'checkin',
+	'custom'
+];
+
+export const isTopicKind = (v: unknown): v is TopicKind =>
+	(TOPIC_KINDS as readonly unknown[]).includes(v);
+
+export const TOPIC_LABELS: Record<TopicKind, string> = {
+	vocab: 'Vocab',
+	grammar: 'Grammar',
+	last_class: 'Last class',
+	checkin: 'Check-in',
+	custom: 'Custom'
+};
+
+/** Material the tutor works from, one shape per topic kind. */
+export type TopicMaterial =
+	| { kind: 'vocab'; words: { front: string; back: string }[]; label?: string }
+	| {
+			kind: 'grammar';
+			name: string;
+			summary: string;
+			examples: string[];
+	  }
+	| { kind: 'last_class'; title: string; text: string; topics: string[] }
+	| { kind: 'checkin'; words: { front: string; back: string }[] }
+	| { kind: 'custom'; text: string };
+
+/** Notes longer than this are cut before they go into the prompt. */
+export const MAX_NOTE_CHARS = 6000;
+
+const LANGUAGE_NAMES: Record<string, string> = {
+	'es-ES': 'Spanish',
+	en: 'English',
+	pl: 'Polish',
+	de: 'German',
+	fr: 'French'
+};
+const languageName = (code: string) => LANGUAGE_NAMES[code] ?? code;
+
+const wordLines = (words: { front: string; back: string }[]) =>
+	words.map((w) => `- ${w.front}${w.back ? ` = ${w.back}` : ''}`).join('\n');
+
+function materialText(topic: TopicMaterial): string {
+	switch (topic.kind) {
+		case 'vocab':
+			return topic.words.length
+				? `Topic: practise these words${topic.label ? ` (${topic.label})` : ''}. Use them naturally in the conversation and get the learner to use them.\n${wordLines(topic.words)}`
+				: 'Topic: practise vocabulary. Pick everyday words suited to the level.';
+		case 'grammar':
+			return [
+				`Topic: grammar point "${topic.name}".`,
+				topic.summary ? `Summary: ${topic.summary}` : '',
+				topic.examples.length ? `Examples:\n${topic.examples.map((e) => `- ${e}`).join('\n')}` : '',
+				'Steer the conversation so the learner has to use this grammar point.'
+			]
+				.filter(Boolean)
+				.join('\n');
+		case 'last_class': {
+			const text =
+				topic.text.length > MAX_NOTE_CHARS
+					? `${topic.text.slice(0, MAX_NOTE_CHARS)}...`
+					: topic.text;
+			return [
+				`Topic: the learner's last class, "${topic.title}". Talk about what they learned there.`,
+				topic.topics.length ? `Grammar topics from the class: ${topic.topics.join('; ')}` : '',
+				`Class notes:\n${text}`
+			]
+				.filter(Boolean)
+				.join('\n');
+		}
+		case 'checkin':
+			return [
+				'Topic: a short check-in. Ask a few quick questions that make the learner use recent material.',
+				topic.words.length ? `Recent words that need practice:\n${wordLines(topic.words)}` : ''
+			]
+				.filter(Boolean)
+				.join('\n');
+		case 'custom':
+			return `Topic chosen by the learner: ${topic.text}`;
+	}
+}
+
+export function buildTutorSystem(opts: {
+	language: string;
+	nativeLanguage: string;
+	level: string;
+	topic: TopicMaterial;
+}): string {
+	const lang = languageName(opts.language);
+	const native = languageName(opts.nativeLanguage);
+	return [
+		`You are a friendly ${lang} tutor having a spoken-style conversation with a learner whose native language is ${native}. Their level is ${opts.level} (CEFR).`,
+		`Speak ${lang} at ${opts.level} level: simple enough for them to follow, slightly challenging.`,
+		'Rules:',
+		'- Reply in 2 to 4 short sentences. Replies may be read aloud, so no lists, headings or markdown.',
+		'- Ask exactly one question at a time and wait for the answer.',
+		`- When the learner makes a mistake, briefly correct it inside your reply, in ${lang}, then carry on. Add a very short ${native} note only when the correction would otherwise be unclear.`,
+		'- You open the conversation yourself with a short greeting and your first question.',
+		'- Stay on the topic below, and never break character.',
+		'',
+		materialText(opts.topic)
+	].join('\n');
+}
+
+/** Hidden first user turn that makes the tutor open the conversation. Never saved or shown. */
+export const START_MESSAGE = '(start)';
