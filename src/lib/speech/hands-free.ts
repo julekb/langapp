@@ -19,7 +19,8 @@ export interface HandsFreeDeps {
 }
 
 export interface HandsFree {
-	start(): void;
+	/** Start; `first` is spoken before listening (e.g. the reply on screen). */
+	start(first?: string): void;
 	stop(): void;
 	state(): HandsFreeState;
 	/** Called now and on every change; returns unsubscribe. */
@@ -43,9 +44,21 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 	};
 	const fail = (e: unknown) => deps.onError?.(e instanceof Error ? e.message : String(e));
 
-	async function loop(id: number) {
+	async function say(text: string) {
+		set('speaking');
+		abort = new AbortController();
+		try {
+			await deps.speak(text, abort.signal);
+		} catch (e) {
+			fail(e);
+		}
+		abort = null;
+	}
+
+	async function loop(id: number, first?: string) {
 		const alive = () => id === run;
 		let failures = 0;
+		if (first?.trim()) await say(first);
 		while (alive()) {
 			set('listening');
 			handle = deps.listen((t) => interimSubs.forEach((fn) => fn(t)));
@@ -82,25 +95,16 @@ export function createHandsFree(deps: HandsFreeDeps): HandsFree {
 				break;
 			}
 			if (!alive()) return;
-			if (reply.trim()) {
-				set('speaking');
-				abort = new AbortController();
-				try {
-					await deps.speak(reply, abort.signal);
-				} catch (e) {
-					fail(e);
-				}
-				abort = null;
-			}
+			if (reply.trim()) await say(reply);
 		}
 		if (alive()) set('idle');
 	}
 
 	return {
-		start() {
+		start(first) {
 			if (state !== 'idle') return;
 			const id = ++run;
-			void loop(id);
+			void loop(id, first);
 		},
 		stop() {
 			run++;

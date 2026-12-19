@@ -45,6 +45,8 @@
 	let hf: HandsFree | null = null;
 	const lock = wakeLock();
 	let lastSpoken: string | null = null;
+	/** The last reply read aloud to the end; hands-free reads any newer one first. */
+	let fullySpoken: string | null = null;
 	let destroyed = false;
 
 	/** Said before listening on iPhone when nothing was just spoken (see listen.ts). */
@@ -87,8 +89,11 @@
 		// Hands-free speaks through its own loop.
 		if (!speakOn || !canSpeak || !voice || hf) return;
 		silence();
-		speakAbort = new AbortController();
-		void speakText(r.text, { voice, rate, signal: speakAbort.signal });
+		const ctl = new AbortController();
+		speakAbort = ctl;
+		void speakText(r.text, { voice, rate, signal: ctl.signal }).then(() => {
+			if (!ctl.signal.aborted) fullySpoken = r.id;
+		});
 	});
 
 	function toggleSpeaker() {
@@ -145,7 +150,10 @@
 		loop.subscribe((s) => (hfState = s));
 		loop.onInterim((t) => (interim = t));
 		void lock.request();
-		loop.start();
+		// Conversation mode always reads the tutor aloud, starting with the reply on screen.
+		const first = reply && reply.id !== fullySpoken ? reply.text : undefined;
+		if (reply) fullySpoken = reply.id;
+		loop.start(first);
 	}
 
 	function stopHandsFree() {
