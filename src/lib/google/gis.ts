@@ -14,6 +14,8 @@ export interface GisTokenClientConfig {
 	client_id: string;
 	scope: string;
 	prompt?: string;
+	/** Keep scopes the user already granted (incremental consent). */
+	include_granted_scopes?: boolean;
 	callback: (response: GisTokenResponse) => void;
 	error_callback?: (error: { type: string; message?: string }) => void;
 }

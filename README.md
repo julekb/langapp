@@ -43,13 +43,15 @@ Sync stores `langapp.sqlite` in a `langapp` folder in your Drive. After Connect 
 
 1. In Google Cloud, create a project.
 2. Enable the **Google Drive API**.
-3. OAuth consent screen: External, Testing, add your Google account as a test user, scope `drive.file`.
+3. OAuth consent screen: External, Testing, add your Google account as a test user, scope `drive.file`, and `drive.readonly` if you will import Google Docs.
 4. Create an OAuth client (Web application) with authorized JavaScript origins `https://julekb.github.io` and `http://localhost:5173`. Copy the client ID.
 5. In the app: Settings, Google, paste the client ID, Save. Then Connect Google. Repeat on each device; they all use the same `langapp` folder.
 
 Staying signed in: the app remembers that you connected and your account email. On open, and whenever its 1-hour token expires, it asks Google for a new token silently (no popup). You only need to tap Connect Google again when Google requires interaction: iOS or Safari cleared site data or blocks third-party cookies, you were signed out of Google or revoked access, Google asks you to sign in again (for example every 7 days while the consent screen is in Testing), or you cleared the app's data. The app then shows "Reconnect" and one tap fixes it.
 
 Only Google accounts you added as test users can sign in while the consent screen is in Testing.
+
+Importing a Google Doc: the app asks for the extra `https://www.googleapis.com/auth/drive.readonly` scope only the first time you import a Doc, not at sign-in. Sync keeps using `drive.file`. While the consent screen is in Testing, Google shows a "Google hasn't verified this app" warning on that prompt: choose Advanced, then Continue. This is expected with your own client ID.
 
 ## AI
 

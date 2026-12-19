@@ -1,10 +1,12 @@
 import { getRepos } from '../db/index';
 import { createGoogleConfig } from './config';
-import { createGoogleAuth, type ConnectedFlagStore } from './auth';
+import { createGoogleAuth, DRIVE_READONLY_SCOPE, type ConnectedFlagStore } from './auth';
 import { createDriveClient, type DriveClient } from './drive';
+import { createDocsClient, type DocsClient } from './docs';
 
 export * from './auth';
 export * from './drive';
+export * from './docs';
 export * from './errors';
 export { looksLikeClientId, type GoogleConfig } from './config';
 
@@ -88,4 +90,9 @@ export const drive: DriveClient = createDriveClient({
 	getFolderId: folderIdForSync,
 	getToken: () => googleAuth.getToken(),
 	refreshToken: () => googleAuth.refreshToken()
+});
+
+/** Doc import. Asks for the extra read scope on first use (call from a tap). */
+export const docs: DocsClient = createDocsClient({
+	getToken: () => googleAuth.getScopedToken(DRIVE_READONLY_SCOPE)
 });
