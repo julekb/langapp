@@ -13,6 +13,7 @@
 		streamReply,
 		type TalkErrorInfo
 	} from '#lib/talk/index.js';
+	import VoiceControls from '#lib/components/talk/VoiceControls.svelte';
 
 	interface Bubble {
 		id: string;
@@ -32,6 +33,9 @@
 	let controller: AbortController | null = null;
 	let log: HTMLElement | undefined = $state();
 	let loadedId: string | null = null;
+	let heardByVoice = false;
+	let lastReply = $state<{ id: string; text: string } | null>(null);
+	let voice: { silence(): void } | undefined = $state();
 	let summary = $state<Summary | null>(null);
 	let finishing = $state(false);
 	let finishFailed = false;
@@ -70,7 +74,8 @@
 		});
 	});
 
-	async function reply(convId: string) {
+	async function reply(convId: string): Promise<string> {
+		let text = '';
 		busy = true;
 		streaming = '';
 		finishFailed = false;
@@ -85,7 +90,11 @@
 				},
 				controller.signal
 			);
-			if (saved) bubbles.push({ id: saved.id, role: 'assistant', content: saved.content });
+			if (saved) {
+				bubbles.push({ id: saved.id, role: 'assistant', content: saved.content });
+				text = saved.content;
+				lastReply = { id: saved.id, text };
+			}
 		} catch (e) {
 			error = describeTalkError(e);
 			// A partial reply that failed midway is saved by the service; show it.
@@ -98,15 +107,30 @@
 			controller = null;
 			scrollDown();
 		}
+		return text;
+	}
+
+	/** One hands-free turn: send the heard text, stream the reply, return its text. */
+	async function respondByVoice(text: string): Promise<string> {
+		if (!id) throw new Error('Conversation not found');
+		error = null;
+		const m = await sendUserMessage(id, text, 'voice');
+		bubbles.push({ id: m.id, role: 'user', content: m.content });
+		await scrollDown();
+		const reply_ = await reply(id);
+		if (error) throw new Error((error as TalkErrorInfo).message);
+		return reply_;
 	}
 
 	async function send() {
 		const text = input.trim();
 		if (!text || busy || !id) return;
+		const via = heardByVoice ? 'voice' : 'text';
 		input = '';
+		heardByVoice = false;
 		error = null;
 		try {
-			const m = await sendUserMessage(id, text);
+			const m = await sendUserMessage(id, text, via);
 			bubbles.push({ id: m.id, role: 'user', content: m.content });
 			await scrollDown();
 			await reply(id);
@@ -186,6 +210,17 @@
 		{#if summary}
 			<ConversationSummary {summary} {title} />
 		{:else}
+			<VoiceControls
+				bind:this={voice}
+				reply={lastReply}
+				{busy}
+				onHeard={(t) => {
+					heardByVoice = true;
+					input = input.trim() ? `${input.trim()} ${t}` : t;
+				}}
+				respond={respondByVoice}
+			/>
+
 			<form
 				class="composer"
 				onsubmit={(e) => {
@@ -197,6 +232,7 @@
 					rows="1"
 					bind:value={input}
 					onkeydown={onKey}
+					oninput={() => voice?.silence()}
 					aria-label="Your message"
 					placeholder="Write in Spanish"
 					data-testid="message"></textarea>

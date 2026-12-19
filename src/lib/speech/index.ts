@@ -17,3 +17,4 @@ export {
 	type HandsFreeDeps,
 	type HandsFreeState
 } from './hands-free';
+export { describeSpeechError } from './errors';
