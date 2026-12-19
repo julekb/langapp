@@ -3,12 +3,15 @@
 	import { resolve } from '$app/paths';
 	import { getAiProvider, isAiError } from '#lib/ai/index.js';
 	import { getRepos } from '#lib/db/index.js';
+	import { docs, isGoogleError, parseDocId } from '#lib/google/index.js';
 	import {
 		NOTES_IMPORT_SCHEMA,
 		approveImport,
 		buildNotesImportMessage,
 		buildNotesImportSystem,
 		dedupe,
+		joinNotesText,
+		noteSourceFor,
 		parseClassDate,
 		type ImportedTopic,
 		type NotesImportResult
@@ -29,7 +32,10 @@
 
 	let text = $state('');
 	let classDate = $state('');
-	// TODO(M5): when `#lib/google/docs` lands, add an `importFromDoc` option that fetches the text of a Google Doc link.
+	let docLink = $state('');
+	/** The doc link the notes text was fetched from (null when typed or pasted). */
+	let fetchedLink = $state<string | null>(null);
+	let fetching = $state(false);
 	let loading = $state(false);
 	let saving = $state(false);
 	let error = $state('');
@@ -73,6 +79,27 @@
 		}
 	}
 
+	/** Called from the tap on "Fetch doc": the Google popup needs the user gesture. */
+	async function fetchDoc() {
+		if (fetching) return;
+		const id = parseDocId(docLink);
+		if (!id) {
+			error = 'That is not a Google Doc link. Paste the full link from the browser address bar.';
+			return;
+		}
+		fetching = true;
+		error = '';
+		try {
+			const fetched = await docs.fetchDocText(id);
+			text = joinNotesText(text, fetched);
+			fetchedLink = docLink.trim();
+		} catch (e) {
+			error = isGoogleError(e) || e instanceof Error ? e.message : String(e);
+		} finally {
+			fetching = false;
+		}
+	}
+
 	async function approve() {
 		saving = true;
 		error = '';
@@ -80,7 +107,7 @@
 			await approveImport({
 				title,
 				text,
-				source: 'paste',
+				source: noteSourceFor(fetchedLink),
 				classDate: parseClassDate(classDate),
 				words: words.filter((w) => w.selected && w.front.trim() && w.back.trim()),
 				topics: topics.filter((t) => t.selected && t.name.trim())
@@ -103,8 +130,21 @@
 
 	{#if !reviewing}
 		<p class="secondary">
-			Paste your class notes. Claude suggests cards and grammar topics for you to review.
+			Paste your class notes or fetch a Google Doc. Claude suggests cards and grammar topics for you
+			to review.
 		</p>
+		<label class="field">
+			<span>Google Doc link (optional)</span>
+			<input
+				type="url"
+				inputmode="url"
+				bind:value={docLink}
+				placeholder="https://docs.google.com/document/d/…"
+			/>
+		</label>
+		<button class="fetch" disabled={!docLink.trim() || fetching} onclick={fetchDoc}>
+			{fetching ? 'Fetching…' : 'Fetch doc'}
+		</button>
 		<label class="field">
 			<span>Notes</span>
 			<textarea rows="10" bind:value={text} placeholder="Paste your class notes here"></textarea>
@@ -190,6 +230,7 @@
 	}
 	textarea,
 	input[type='text'],
+	input[type='url'],
 	input[type='date'] {
 		width: 100%;
 		font: inherit;
@@ -200,6 +241,16 @@
 		background: var(--bg);
 		color: var(--text);
 		box-sizing: border-box;
+	}
+	.fetch {
+		min-height: 44px;
+		min-width: 44px;
+		padding: 0 16px;
+		font: inherit;
+		border: 1px solid var(--divider);
+		border-radius: 12px;
+		background: var(--bg);
+		color: var(--text);
 	}
 	.items {
 		list-style: none;
