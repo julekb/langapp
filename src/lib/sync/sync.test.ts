@@ -117,7 +117,9 @@ async function snapshot(d: Device) {
 		settings: await d.db.all('SELECT * FROM settings ORDER BY key'),
 		notes: await d.db.all('SELECT * FROM notes ORDER BY id'),
 		topics: await d.db.all('SELECT * FROM topics ORDER BY id'),
-		attempts: await d.db.all('SELECT * FROM writing_attempts ORDER BY id')
+		attempts: await d.db.all('SELECT * FROM writing_attempts ORDER BY id'),
+		conversations: await d.db.all('SELECT * FROM conversations ORDER BY id'),
+		conversationMessages: await d.db.all('SELECT * FROM conversation_messages ORDER BY id')
 	};
 }
 
@@ -325,13 +327,54 @@ describe('sync engine', () => {
 		expect(await snapshot(a)).toEqual(await snapshot(b));
 	});
 
+	it('syncs conversations, messages and soft deletes', async () => {
+		const { a, b } = await twoDevices();
+		a.setNow(3000);
+		await a.repos.conversations.create({ topic_kind: 'vocab' }, 'c1');
+		await a.repos.conversations.appendMessage('c1', { role: 'user', content: 'hola' }, 'm1');
+		await a.repos.conversations.finish('c1', { next_steps: ['a'] });
+		await a.engine.sync();
+		await b.engine.sync();
+		const got = await b.repos.conversations.get('c1');
+		expect(got?.messages.map((m) => m.content)).toEqual(['hola']);
+		expect(got?.summary).toEqual({ next_steps: ['a'] });
+
+		b.setNow(4000);
+		await b.repos.conversations.softDelete('c1');
+		await b.engine.sync();
+		await a.engine.sync();
+		expect(await a.repos.conversations.get('c1')).toBeNull();
+		expect(await snapshot(a)).toEqual(await snapshot(b));
+	});
+
 	describe('older schema in Drive', () => {
+		it('merges conversations with a remote that predates them', async () => {
+			const drive = fakeDrive();
+			const old = await openTestDb();
+			await createRepos(old, { now: () => 1500 }).cards.create({ front: 'hola', back: 'hi' }, 'c1');
+			await old.exec('DROP TABLE conversations; DROP TABLE conversation_messages;');
+			await createRepos(old).meta.set('schema_version', '2');
+			await drive.client.create(await old.exportBytes());
+			const a = await device(drive, 'A');
+			await a.repos.conversations.create({ topic_kind: 'custom', topic_ref: 'x' }, 'cv1');
+			await a.repos.conversations.appendMessage('cv1', { role: 'user', content: 'hi' }, 'm1');
+			a.setNow(2000);
+			expect(await a.engine.sync()).toBe('synced');
+			const b = await device(drive, 'B');
+			b.setNow(3000);
+			await b.engine.sync();
+			expect((await b.repos.conversations.get('cv1'))?.messages).toHaveLength(1);
+			expect(await b.repos.cards.get('c1')).not.toBeNull();
+		});
+
 		/** A file as written by schema version 1 (no notes tables), holding card c1. */
 		async function v1File(): Promise<Uint8Array> {
 			const old = await openTestDb();
 			const r = createRepos(old, { now: () => 1500 });
 			await r.cards.create({ front: 'hola', back: 'hello' }, 'c1');
-			await old.exec('DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;');
+			await old.exec(
+				'DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+			);
 			await r.meta.set('schema_version', '1');
 			return old.exportBytes();
 		}

@@ -77,7 +77,7 @@ describe('migrations', () => {
 		const fresh = await openTestDb();
 		await fresh.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
 		await fresh.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;'
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
 		);
 		expect(await migrate(fresh)).toBe(0);
 		expect(await fresh.all('SELECT * FROM cards')).toEqual([]);
@@ -85,7 +85,9 @@ describe('migrations', () => {
 
 	it('upgrades a version 1 database to add notes, topics and attempts', async () => {
 		const fresh = await openTestDb();
-		await fresh.exec('DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;');
+		await fresh.exec(
+			'DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+		);
 		await fresh.run("UPDATE local_meta SET value = '1' WHERE key = 'schema_version'");
 		const r = createRepos(fresh, { now: () => 1 });
 		await r.cards.create({ front: 'a', back: 'b' });
@@ -486,7 +488,7 @@ describe('export and open from bytes', () => {
 		const old = await openTestDbFromBytes(bytes);
 		await old.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
 		await old.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts;'
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
 		);
 		const older = await old.exportBytes();
 		const upgraded = await openTestDbFromBytes(older);
@@ -497,5 +499,53 @@ describe('export and open from bytes', () => {
 		await expect(
 			openTestDbFromBytes(new TextEncoder().encode('hello world'.repeat(50)))
 		).rejects.toThrow();
+	});
+});
+
+describe('conversations', () => {
+	it('creates, appends, gets with ordered messages and lists newest first', async () => {
+		const a = await repos.conversations.create({ topic_kind: 'vocab', title: 'A' }, 'c1');
+		expect(a.summary).toBeNull();
+		clock = 2_000;
+		await repos.conversations.create({ topic_kind: 'custom', topic_ref: 'subjuntivo' }, 'c2');
+		clock = 3_000;
+		await repos.conversations.appendMessage('c1', { role: 'assistant', content: 'Hola' }, 'm2');
+		clock = 2_500;
+		await repos.conversations.appendMessage(
+			'c1',
+			{ role: 'user', content: 'Hi', via: 'voice' },
+			'm1'
+		);
+		const got = await repos.conversations.get('c1');
+		expect(got?.messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+		expect(got?.messages[0].via).toBe('voice');
+		expect(got?.messages[1].via).toBe('text');
+		expect(got?.updated_at).toBe(2_500);
+		expect((await repos.conversations.list()).map((c) => c.id)).toEqual(['c2', 'c1']);
+		expect((await repos.conversations.get('c2'))?.topic_ref).toBe('subjuntivo');
+	});
+
+	it('renames and finishes with a summary', async () => {
+		await repos.conversations.create({ topic_kind: 'checkin' }, 'c1');
+		clock = 2_000;
+		await repos.conversations.rename('c1', 'Check-in');
+		await repos.conversations.finish('c1', { mistakes: [], next_steps: ['x'] });
+		const c = await repos.conversations.get('c1');
+		expect(c?.title).toBe('Check-in');
+		expect(c?.summary).toEqual({ mistakes: [], next_steps: ['x'] });
+		expect(c?.updated_at).toBe(2_000);
+	});
+
+	it('soft delete hides the conversation and its messages', async () => {
+		await repos.conversations.create({ topic_kind: 'grammar', topic_ref: 't1' }, 'c1');
+		await repos.conversations.appendMessage('c1', { role: 'user', content: 'x' }, 'm1');
+		clock = 5_000;
+		await repos.conversations.softDelete('c1');
+		expect(await repos.conversations.get('c1')).toBeNull();
+		expect(await repos.conversations.list()).toEqual([]);
+		const rows = await db.all<{ deleted_at: number; updated_at: number }>(
+			'SELECT deleted_at, updated_at FROM conversation_messages'
+		);
+		expect(rows).toEqual([{ deleted_at: 5_000, updated_at: 5_000 }]);
 	});
 });

@@ -100,6 +100,33 @@ CREATE TABLE writing_attempts (
 	deleted_at INTEGER
 );
 CREATE INDEX writing_attempts_updated_at ON writing_attempts(updated_at);
+`,
+	// Version 3: conversations and their messages.
+	`
+CREATE TABLE conversations (
+	id TEXT PRIMARY KEY,
+	topic_kind TEXT NOT NULL,
+	topic_ref TEXT,
+	title TEXT NOT NULL DEFAULT '',
+	summary TEXT,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	deleted_at INTEGER
+);
+CREATE INDEX conversations_updated_at ON conversations(updated_at);
+
+CREATE TABLE conversation_messages (
+	id TEXT PRIMARY KEY,
+	conversation_id TEXT NOT NULL,
+	role TEXT NOT NULL,
+	content TEXT NOT NULL,
+	via TEXT NOT NULL DEFAULT 'text',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	deleted_at INTEGER
+);
+CREATE INDEX conversation_messages_updated_at ON conversation_messages(updated_at);
+CREATE INDEX conversation_messages_conversation ON conversation_messages(conversation_id);
 `
 ];
 
