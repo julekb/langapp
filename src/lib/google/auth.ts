@@ -10,6 +10,8 @@ export const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 
 /** Refresh this long before the token expires. */
 const EXPIRY_MARGIN_MS = 60_000;
+/** Give up on a silent token request after this long, so sync never hangs on it. */
+export const SILENT_TIMEOUT_MS = 20_000;
 
 export type AuthStatus = 'disconnected' | 'connected' | 'needs-reconnect';
 
@@ -164,6 +166,19 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		const p = pending;
 		const fail = (e: unknown) =>
 			settle(e instanceof GoogleError ? e : new GoogleError('offline', String(e)));
+		if (prompt === SILENT) {
+			// Google sometimes never answers a silent request (blocked window): don't wait forever.
+			const timer = setTimeout(() => {
+				if (pending !== p) return;
+				logInfo('google', `Silent sign-in gave no answer in ${SILENT_TIMEOUT_MS}ms`);
+				setStatus('needs-reconnect');
+				settle(new GoogleError('auth-needed', 'Silent sign-in timed out'));
+			}, SILENT_TIMEOUT_MS);
+			void p.then(
+				() => clearTimeout(timer),
+				() => clearTimeout(timer)
+			);
+		}
 		if (prompt !== SILENT && client && clientFor === readClientId()) {
 			// Ready: open the popup synchronously, inside the tap (iOS blocks it otherwise).
 			client.requestAccessToken(knownHint ? { prompt, login_hint: knownHint } : { prompt });
@@ -171,6 +186,19 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			Promise.all([getClient(), overrides(prompt)]).then(([c, o]) => c.requestAccessToken(o), fail);
 		}
 		return p;
+	}
+
+	/**
+	 * A new token without a tap. Where that can't work (iOS blocks Google's window), pause sync
+	 * at once instead: changes stay on the device until Reconnect, Sync now or the next open.
+	 */
+	function silentOrPause(): Promise<string> {
+		if (options.needsTapForToken?.()) {
+			token = null;
+			setStatus('needs-reconnect');
+			return Promise.reject(new GoogleError('auth-needed', 'Token expired; needs a tap'));
+		}
+		return request(SILENT);
 	}
 
 	const extra = new Map<string, { token: string; expiresAt: number }>();
@@ -281,14 +309,14 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			if (!(await flag.get()) && status === 'disconnected') {
 				throw new GoogleError('auth-needed', 'Not connected to Google');
 			}
-			return request(SILENT);
+			return silentOrPause();
 		},
 
 		/** Drop the cached token and get a new one (after a 401). */
 		async refreshToken(): Promise<string> {
 			token = null;
 			options.tokenStore?.set(null);
-			return request(SILENT);
+			return silentOrPause();
 		},
 
 		async disconnect(): Promise<void> {

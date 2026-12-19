@@ -57,7 +57,7 @@
 			case 'offline':
 				return 'Offline';
 			case 'needs-reconnect':
-				return 'Sync paused. Tap Reconnect above';
+				return 'Sync paused. Changes are saved on this device';
 			case 'no-folder':
 				return 'Drive folder not found. Try again in Settings';
 			case 'error':
