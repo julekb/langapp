@@ -10,6 +10,7 @@
 		makeListen,
 		recognitionSupported,
 		speakText,
+		unlockAudio,
 		wakeLock,
 		type HandsFree,
 		type HandsFreeState,
@@ -28,6 +29,7 @@
 		respond: (text: string) => Promise<string>;
 	}
 	let { reply, busy, onHeard, respond }: Props = $props();
+	const ios = isIOS();
 
 	let canListen = $state(false);
 	let canSpeak = $state(false);
@@ -102,6 +104,7 @@
 
 	function toggleSpeaker() {
 		speakOn = !speakOn;
+		if (speakOn) unlockAudio();
 		if (!speakOn) silence();
 	}
 
@@ -127,6 +130,8 @@
 	}
 
 	async function startHandsFree() {
+		// Inside the tap: lets the tutor's voice play on iPhone.
+		unlockAudio();
 		silence();
 		micHandle?.abort('hands-free started');
 		note = '';
@@ -194,13 +199,26 @@
 				<p class="status" role="status" data-testid="hf-status">{statusLabel}</p>
 				<p class="interim secondary" data-testid="hf-interim">{interim}</p>
 				{#if hfState === 'tap'}
-					<button type="button" class="big talk" onclick={() => hf?.talk()} data-testid="hf-talk">
+					<button
+						type="button"
+						class="big talk"
+						onclick={() => {
+							unlockAudio();
+							hf?.talk();
+						}}
+						data-testid="hf-talk"
+					>
 						Tap to talk
 					</button>
 				{/if}
 				<button type="button" class="big" onclick={stopHandsFree} data-testid="hf-stop">
 					Stop
 				</button>
+				{#if ios}
+					<p class="secondary hint" data-testid="hf-sound-hint">
+						No sound? Turn up the volume and check the silent switch.
+					</p>
+				{/if}
 			</div>
 		{:else}
 			<div class="row">
@@ -266,6 +284,11 @@
 	.interim {
 		margin: 0;
 		min-height: 1.4em;
+		text-align: center;
+	}
+	.hint {
+		margin: 4px 0 0;
+		font-size: 14px;
 		text-align: center;
 	}
 	.talk {

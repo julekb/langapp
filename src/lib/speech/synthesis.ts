@@ -1,5 +1,6 @@
 /** Text-to-speech through the browser's speechSynthesis. */
 import { markOutputEnded } from './audio-gap';
+import { audioForSpeaking } from './audio-session';
 
 function synth(): SpeechSynthesis | null {
 	return typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
@@ -49,6 +50,7 @@ export async function findVoice(lang: string): Promise<SpeechSynthesisVoice | nu
 export function speak(text: string, voice: SpeechSynthesisVoice, onEnd?: () => void): void {
 	const s = synth();
 	if (!s) return;
+	audioForSpeaking();
 	s.cancel();
 	const u = new SpeechSynthesisUtterance(text);
 	u.voice = voice;

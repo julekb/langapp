@@ -1,4 +1,5 @@
 /** Listening with interim results and a silence timeout. */
+import { audioForListening } from './audio-session';
 import { log } from '../debug/log';
 import { isIOS } from '../platform/index';
 
@@ -155,6 +156,7 @@ function listenSimple(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 	};
 	say('info', `start lang=${opts.lang} silenceMs=${silenceMs}`);
 	try {
+		audioForListening();
 		rec.start();
 		arm(noSpeechMs, `nothing heard in ${noSpeechMs}ms`);
 	} catch (e) {
@@ -269,6 +271,7 @@ function listenGentle(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 	};
 	say('info', `start lang=${opts.lang} (from a tap)`);
 	try {
+		audioForListening();
 		rec.start();
 		watchdog = setTimeout(
 			() =>

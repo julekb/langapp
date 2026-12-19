@@ -1,5 +1,6 @@
 /** Speech recognition through SpeechRecognition / webkitSpeechRecognition. */
 import { logWarn } from '../debug/log';
+import { audioForListening } from './audio-session';
 
 interface RecognitionResultLike {
 	0: { transcript: string };
@@ -75,6 +76,7 @@ export function listenOnce(options: ListenOptions): Listener | null {
 		options.onEnd();
 	};
 	try {
+		audioForListening();
 		rec.start();
 	} catch {
 		options.onError('failed');

@@ -26,6 +26,8 @@
 		type AiTask
 	} from '#lib/ai/index.js';
 	import pkg from '../../../package.json';
+	import { findVoice, speakText, unlockAudio } from '#lib/speech/index.js';
+	import { log } from '#lib/debug/index.js';
 	import {
 		DEFAULT_SETTINGS,
 		DEFAULT_VOICE_SETTINGS,
@@ -227,6 +229,32 @@
 			saved = true;
 		} catch (e) {
 			saveError = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	let voiceTest = $state('');
+	let voiceTesting = $state(false);
+
+	/** Plays a sentence so the user can check they hear the tutor. Must start from a tap. */
+	async function testVoice() {
+		unlockAudio();
+		voiceTesting = true;
+		voiceTest = '';
+		try {
+			const v = await findVoice(settings.language);
+			if (!v) {
+				voiceTest = 'No voice for this language on this device.';
+				log('warn', 'tts', `Test voice: no voice for ${settings.language}`);
+				return;
+			}
+			log('info', 'tts', 'Test voice: start');
+			await speakText('Hola, soy tu tutor. ¿Me oyes bien?', { voice: v, rate: voice.speechRate });
+			voiceTest = 'Did you hear it? If not, turn up the volume and check the silent switch.';
+		} catch (e) {
+			voiceTest = `Could not play: ${e instanceof Error ? e.message : String(e)}`;
+			log('warn', 'tts', `Test voice failed: ${voiceTest}`);
+		} finally {
+			voiceTesting = false;
 		}
 	}
 
@@ -560,6 +588,14 @@
 				</select>
 			</div>
 		</div>
+		<p>
+			<button type="button" onclick={testVoice} disabled={voiceTesting} data-testid="test-voice">
+				{voiceTesting ? 'Playing…' : 'Test voice'}
+			</button>
+		</p>
+		{#if voiceTest}
+			<p class="secondary" role="status" data-testid="test-voice-result">{voiceTest}</p>
+		{/if}
 		<p class="secondary">
 			Voice works best in Chrome. On iPhone, speech recognition may be unreliable.
 		</p>

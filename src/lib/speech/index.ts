@@ -18,3 +18,4 @@ export {
 	type HandsFreeState
 } from './hands-free';
 export { describeSpeechError } from './errors';
+export { audioSessionSupported, unlockAudio } from './audio-session';
