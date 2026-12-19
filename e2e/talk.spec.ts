@@ -31,6 +31,8 @@ test('Talk: custom chat, reply, reload keeps history, delete', async ({ page }) 
 	await page.getByTestId('send').click();
 	await expect(page.locator('.bubble.user')).toHaveText('Quiero una pizza');
 	await expect(page.locator('.bubble.assistant').nth(1)).toContainText('Muy bien. ¿Y tú?');
+	// The streamed bubble shows before the reply is saved; Send comes back once it is.
+	await expect(page.getByTestId('send')).toBeVisible();
 
 	await page.reload();
 	await expect(page.locator('.bubble')).toHaveCount(3);
