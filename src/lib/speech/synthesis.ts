@@ -1,6 +1,6 @@
 /** Text-to-speech through the browser's speechSynthesis. */
 import { markOutputEnded } from './audio-gap';
-import { audioForSpeaking } from './audio-session';
+import { audioForSpeaking, audioSpeakingDone } from './audio-session';
 
 function synth(): SpeechSynthesis | null {
 	return typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
@@ -57,10 +57,12 @@ export function speak(text: string, voice: SpeechSynthesisVoice, onEnd?: () => v
 	u.lang = voice.lang;
 	u.onend = () => {
 		markOutputEnded();
+		audioSpeakingDone();
 		onEnd?.();
 	};
 	u.onerror = () => {
 		markOutputEnded();
+		audioSpeakingDone();
 		onEnd?.();
 	};
 	s.speak(u);
@@ -69,4 +71,5 @@ export function speak(text: string, voice: SpeechSynthesisVoice, onEnd?: () => v
 export function stopSpeaking(): void {
 	synth()?.cancel();
 	markOutputEnded();
+	audioSpeakingDone();
 }

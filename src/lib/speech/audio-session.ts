@@ -36,11 +36,39 @@ function setType(type: SessionType): void {
 /** Call before speaking: route to the speaker and ignore the silent switch. */
 export function audioForSpeaking(): void {
 	setType('playback');
+	speaking = true;
+	startMediaHold();
+}
+
+/** Call when speech ends. */
+export function audioSpeakingDone(): void {
+	speaking = false;
+	stopMediaHold();
 }
 
 /** Call before listening: allow the mic. */
 export function audioForListening(): void {
+	stopMediaHold();
 	setType('play-and-record');
+}
+
+/**
+ * iOS plays speechSynthesis through the ringer, so the silent switch mutes it,
+ * unless the page is also playing media. A looping silent clip, unlocked in a tap,
+ * plays while the tutor talks so the voice is heard in silent mode.
+ */
+let hold: HTMLAudioElement | null = null;
+let holdUnlocked = false;
+let speaking = false;
+
+function startMediaHold(): void {
+	if (!hold || !holdUnlocked || !hold.paused) return;
+	const p = hold.play();
+	if (p) p.catch((e) => log('warn', 'audio', `silent-mode clip blocked: ${String(e)}`));
+}
+
+function stopMediaHold(): void {
+	if (hold && !hold.paused) hold.pause();
 }
 
 let ctx: AudioContext | null = null;
@@ -96,10 +124,26 @@ export function unlockAudio(): void {
 	}
 	try {
 		if (typeof Audio !== 'undefined' && typeof URL.createObjectURL === 'function') {
-			const a = new Audio(silentWav());
-			a.setAttribute('playsinline', '');
-			const p = a.play();
-			if (p) p.catch((e) => log('warn', 'audio', `silent clip blocked: ${String(e)}`));
+			if (!hold) {
+				hold = new Audio(silentWav());
+				hold.loop = true;
+				hold.setAttribute('playsinline', '');
+			}
+			if (hold.paused) {
+				const a = hold;
+				const p = a.play();
+				if (p)
+					p.then(
+						() => {
+							if (!holdUnlocked) log('info', 'audio', 'silent-mode clip unlocked');
+							holdUnlocked = true;
+							// Only keep playing while the tutor talks.
+							if (!speaking) a.pause();
+						},
+						(e) => log('warn', 'audio', `silent clip blocked: ${String(e)}`)
+					);
+				else holdUnlocked = true;
+			}
 		}
 	} catch (e) {
 		log('warn', 'audio', `silent clip failed: ${String(e)}`);

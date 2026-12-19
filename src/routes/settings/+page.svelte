@@ -249,7 +249,7 @@
 			}
 			log('info', 'tts', 'Test voice: start');
 			await speakText('Hola, soy tu tutor. ¿Me oyes bien?', { voice: v, rate: voice.speechRate });
-			voiceTest = 'Did you hear it? If not, turn up the volume and check the silent switch.';
+			voiceTest = 'Did you hear it? If not, turn up the volume.';
 		} catch (e) {
 			voiceTest = `Could not play: ${e instanceof Error ? e.message : String(e)}`;
 			log('warn', 'tts', `Test voice failed: ${voiceTest}`);
@@ -597,7 +597,8 @@
 			<p class="secondary" role="status" data-testid="test-voice-result">{voiceTest}</p>
 		{/if}
 		<p class="secondary">
-			Voice works best in Chrome. On iPhone, speech recognition may be unreliable.
+			Voice works best in Chrome. On iPhone, speech recognition may be unreliable. If the tutor is
+			silent in silent mode, start a voice action with a tap first (Test voice or Hands-free).
 		</p>
 	</section>
 
