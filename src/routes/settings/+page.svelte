@@ -12,6 +12,19 @@
 		type DriveFolder
 	} from '#lib/google/index.js';
 	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
+	import {
+		AI_MODELS,
+		AI_TASKS,
+		DEFAULT_MODELS,
+		getApiKey,
+		getModels,
+		removeApiKey,
+		setApiKey,
+		setModel,
+		testKey,
+		type AiModel,
+		type AiTask
+	} from '#lib/ai/index.js';
 	import pkg from '../../../package.json';
 	import {
 		DEFAULT_SETTINGS,
@@ -46,6 +59,18 @@
 	let clientIdInput = $state('');
 	let hasClientId = $state(false);
 	let configMessage = $state('');
+
+	let hasKey = $state(false);
+	let keyInput = $state('');
+	let keyMessage = $state('');
+	let keyBusy = $state(false);
+	let models = $state<Record<AiTask, AiModel>>({ ...DEFAULT_MODELS });
+
+	const taskLabels: Record<AiTask, string> = {
+		notesImport: 'Notes import',
+		writingExercise: 'Writing exercises',
+		writingCorrection: 'Writing corrections'
+	};
 
 	let folder = $state<DriveFolder | null>(null);
 
@@ -101,6 +126,8 @@
 				repos = await getRepos();
 				settings = await readSettings(repos);
 				memoryOnly = await isMemoryOnly();
+				hasKey = !!(await getApiKey(repos));
+				models = await getModels(repos);
 			} catch (e) {
 				saveError = `Could not load settings: ${e instanceof Error ? e.message : String(e)}`;
 			} finally {
@@ -119,6 +146,62 @@
 		saved = false;
 		try {
 			settings[key] = await writeSetting(repos, key, value);
+			saved = true;
+		} catch (e) {
+			saveError = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	async function saveKey() {
+		if (!repos) return;
+		const key = keyInput.trim();
+		if (!key) {
+			keyMessage = 'Paste your API key first.';
+			return;
+		}
+		try {
+			await setApiKey(repos, key);
+			keyInput = '';
+			hasKey = true;
+			keyMessage = 'Key saved on this device.';
+		} catch (e) {
+			keyMessage = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	// Tests the typed key, or the saved one when the field is empty. Never shows the key.
+	async function testKeyNow() {
+		if (!repos) return;
+		const key = keyInput.trim() || (await getApiKey(repos)) || '';
+		if (!key) {
+			keyMessage = 'Paste your API key first.';
+			return;
+		}
+		keyBusy = true;
+		keyMessage = 'Testing key…';
+		const result = await testKey(key);
+		keyBusy = false;
+		keyMessage = result.ok ? 'Key works' : result.error.message;
+	}
+
+	async function removeKey() {
+		if (!repos) return;
+		try {
+			await removeApiKey(repos);
+			keyInput = '';
+			hasKey = false;
+			keyMessage = 'Key removed from this device.';
+		} catch (e) {
+			keyMessage = `Could not remove: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	async function saveModel(task: AiTask, value: string) {
+		if (!repos) return;
+		saveError = '';
+		saved = false;
+		try {
+			models[task] = await setModel(repos, task, value);
 			saved = true;
 		} catch (e) {
 			saveError = `Could not save: ${e instanceof Error ? e.message : String(e)}`;
@@ -332,6 +415,77 @@
 		</div>
 	</section>
 
+	<section aria-labelledby="ai-heading">
+		<h2 id="ai-heading">AI</h2>
+		<div class="rows">
+			<div class="row">
+				<span>Provider</span>
+				<span class="value">Claude</span>
+			</div>
+		</div>
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				void saveKey();
+			}}
+		>
+			<div class="field">
+				<label for="ai-key">API key</label>
+				<input
+					id="ai-key"
+					type="password"
+					autocomplete="off"
+					autocapitalize="none"
+					spellcheck="false"
+					placeholder={hasKey ? 'Paste a new key to replace it' : 'Paste your key'}
+					bind:value={keyInput}
+				/>
+			</div>
+			<div class="row">
+				<span>Key</span>
+				<span class="value" data-testid="ai-key-status">
+					{hasKey ? 'On this device' : 'Not set'}
+				</span>
+			</div>
+			<div class="actions">
+				<button type="submit" class="primary" disabled={!loaded || !keyInput.trim()}>Save</button>
+				<button
+					type="button"
+					disabled={!loaded || keyBusy || (!keyInput.trim() && !hasKey)}
+					onclick={testKeyNow}
+				>
+					Test
+				</button>
+				<button type="button" disabled={!loaded || !hasKey || keyBusy} onclick={removeKey}>
+					Remove
+				</button>
+			</div>
+		</form>
+		{#if keyMessage}
+			<p class="secondary" role="status">{keyMessage}</p>
+		{/if}
+		<div class="rows">
+			{#each AI_TASKS as task (task)}
+				<div class="row">
+					<label for="model-{task}">{taskLabels[task]}</label>
+					<select
+						id="model-{task}"
+						disabled={!loaded}
+						value={models[task]}
+						onchange={(e) => saveModel(task, e.currentTarget.value)}
+					>
+						{#each AI_MODELS as model (model)}
+							<option value={model}>{model}</option>
+						{/each}
+					</select>
+				</div>
+			{/each}
+		</div>
+		<p class="secondary">
+			Set a spending limit in the Claude Console. The key stays on this device.
+		</p>
+	</section>
+
 	<section aria-labelledby="data-heading">
 		<h2 id="data-heading">Data</h2>
 		{#if memoryOnly}
@@ -450,6 +604,15 @@
 		padding: 12px;
 		border-radius: 12px;
 		background: var(--soft);
+	}
+	.actions {
+		display: flex;
+		gap: 8px;
+		padding: 12px 0;
+		border-bottom: 1px solid var(--divider);
+	}
+	.actions button {
+		flex: 1;
 	}
 	button.primary {
 		min-width: 160px;
