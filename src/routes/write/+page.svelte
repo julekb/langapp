@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { isAiError } from '#lib/ai/index.js';
 	import type { Topic, WritingAttempt } from '#lib/db/index.js';
 	import {
@@ -23,6 +24,7 @@
 	let correction = $state<Correction | null>(null);
 	let busy = $state<'' | 'exercise' | 'check'>('');
 	let error = $state('');
+	let preselected = false;
 
 	const message = (e: unknown) =>
 		isAiError(e) ? e.message : e instanceof Error ? e.message : String(e);
@@ -30,6 +32,12 @@
 	async function refresh() {
 		try {
 			[topics, recent] = await Promise.all([listTopics(), listRecentAttempts(10)]);
+			if (!preselected) {
+				// Opened from Today with ?topic=<id>: preselect that topic once, if it exists.
+				preselected = true;
+				const requested = page.url.searchParams.get('topic');
+				if (requested && topics.some((t) => t.id === requested)) topicId = requested;
+			}
 		} catch (e) {
 			error = message(e);
 		}
