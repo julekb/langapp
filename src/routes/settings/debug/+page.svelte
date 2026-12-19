@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import pkg from '../../../../package.json';
 	import { clearLog, formatLog, getLog, onLogChange, type LogEntry } from '#lib/debug/index.js';
-	import { isMemoryOnly } from '#lib/db/index.js';
+	import { openMainDb } from '#lib/db/index.js';
 	import { googleAuth } from '#lib/google/index.js';
 	import { getSyncEngine } from '#lib/sync/index.js';
 	import { downloadText } from '#lib/transfer/index.js';
@@ -21,7 +21,11 @@
 				Google: googleAuth.status
 			};
 			try {
-				extra['Storage'] = (await isMemoryOnly()) ? 'memory only' : 'persistent';
+				const db = await openMainDb();
+				extra['Storage'] =
+					(db.isMemoryOnly ? 'memory only' : 'persistent') +
+					(db.fallbackReason ? ` (${db.fallbackReason})` : '');
+				extra['Storage persisted'] = String(await navigator.storage?.persisted?.());
 			} catch (e) {
 				extra['Storage'] = `error: ${e instanceof Error ? e.message : String(e)}`;
 			}

@@ -54,9 +54,35 @@ describe('listen', () => {
 	it('gives no-speech when nothing is heard', async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
-		const h = listen({ lang: 'es', silenceMs: 100 });
-		await vi.advanceTimersByTimeAsync(200);
+		const h = listen({ lang: 'es', silenceMs: 100, noSpeechMs: 5000 });
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(FakeRec.last.stopped).toBe(false);
+		await vi.advanceTimersByTimeAsync(1100);
 		expect(await h.done).toEqual({ ok: false, error: 'no-speech' });
+	});
+	it('gentle mode never cuts the session and waits for the previous one to end', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
+		const h = listen({ lang: 'es', silenceMs: 500, gentle: true });
+		const first = FakeRec.last;
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(first.stopped).toBe(false);
+		first.say('hola');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(await h.done).toEqual({ ok: true, text: 'hola' });
+		expect(first.stopped).toBe(false);
+
+		// The next session starts only after the browser ends the first one.
+		const h2 = listen({ lang: 'es', gentle: true });
+		await vi.advanceTimersByTimeAsync(100);
+		expect(FakeRec.last).toBe(first);
+		first.onend?.();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(FakeRec.last).not.toBe(first);
+		h2.abort();
+		expect(await h2.done).toEqual({ ok: false, error: 'aborted' });
+		expect(FakeRec.last.aborted).toBe(false);
+		FakeRec.last.onend?.();
 	});
 	it('maps browser errors and abort', async () => {
 		vi.stubGlobal('window', { SpeechRecognition: FakeRec });
