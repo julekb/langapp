@@ -25,7 +25,20 @@ export interface LoginHintStore {
 	set(hint: string): void | Promise<void>;
 }
 
+export interface SavedToken {
+	token: string;
+	expiresAt: number;
+}
+
+/** Keeps the access token across app restarts (it expires after about an hour). */
+export interface TokenStore {
+	get(): SavedToken | null;
+	set(value: SavedToken | null): void;
+}
+
 export interface GoogleAuthOptions {
+	/** Where to keep the token between app starts. */
+	tokenStore?: TokenStore;
 	/** True where a token request without a user tap always fails (iOS blocks the window). */
 	needsTapForToken?: () => boolean;
 	hint?: LoginHintStore;
@@ -106,6 +119,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		}
 		token = response.access_token;
 		expiresAt = now() + Number(response.expires_in ?? 3600) * 1000;
+		options.tokenStore?.set({ token, expiresAt });
 		setStatus('connected');
 		void flag.set(true);
 		options.onToken?.(token);
@@ -230,6 +244,20 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		/** On app start: if the user connected before, try to get a token without a popup. */
 		async restore(): Promise<AuthStatus> {
 			if (!readClientId() || !(await flag.get())) return status;
+			if (token && now() < expiresAt - EXPIRY_MARGIN_MS) return status;
+			const saved = options.tokenStore?.get();
+			if (saved && now() < saved.expiresAt - EXPIRY_MARGIN_MS) {
+				// Still valid from the last app start: no sign-in needed.
+				token = saved.token;
+				expiresAt = saved.expiresAt;
+				logInfo(
+					'google',
+					`Using saved token (valid ${Math.round((expiresAt - now()) / 60000)} more min)`
+				);
+				setStatus('connected');
+				void getClient().catch(() => {});
+				return status;
+			}
 			if (options.needsTapForToken?.()) {
 				// Google's silent sign-in still opens a window, which iOS blocks without a tap.
 				// Skip the doomed attempt: load the script so the Reconnect tap opens at once.
@@ -259,6 +287,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 		/** Drop the cached token and get a new one (after a 401). */
 		async refreshToken(): Promise<string> {
 			token = null;
+			options.tokenStore?.set(null);
 			return request(SILENT);
 		},
 
@@ -266,6 +295,7 @@ export function createGoogleAuth(options: GoogleAuthOptions) {
 			const old = token;
 			token = null;
 			expiresAt = 0;
+			options.tokenStore?.set(null);
 			if (old && gis) gis.accounts.oauth2.revoke(old);
 			extra.clear();
 			await flag.set(false);

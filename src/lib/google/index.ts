@@ -36,10 +36,26 @@ const localStorageHint = {
 	set: (hint: string) => globalThis.localStorage?.setItem(HINT_KEY, hint)
 };
 
+const TOKEN_KEY = 'langapp.googleToken';
+
 /** App-wide instances. */
 export const googleAuth = createGoogleAuth({
 	clientId: () => googleConfig.current.clientId,
 	needsTapForToken: isIOS,
+	tokenStore: {
+		get: () => {
+			try {
+				const v = JSON.parse(globalThis.localStorage?.getItem(TOKEN_KEY) ?? 'null');
+				return v && typeof v.token === 'string' && typeof v.expiresAt === 'number' ? v : null;
+			} catch {
+				return null;
+			}
+		},
+		set: (v) => {
+			if (v) globalThis.localStorage?.setItem(TOKEN_KEY, JSON.stringify(v));
+			else globalThis.localStorage?.removeItem(TOKEN_KEY);
+		}
+	},
 	flag: localStorageFlag,
 	hint: localStorageHint,
 	onToken: () => {

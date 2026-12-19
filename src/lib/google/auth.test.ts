@@ -3,7 +3,13 @@ import { createGoogleAuth, DRIVE_FILE_SCOPE } from './auth';
 import { isGoogleError } from './errors';
 import type { GisApi, GisTokenClientConfig } from './gis';
 
-function setup({ connected = false, clientId = 'cid', needsTap = false } = {}) {
+function setup({
+	connected = false,
+	clientId = 'cid',
+	needsTap = false,
+	saved = null as { token: string; expiresAt: number } | null
+} = {}) {
+	let stored = saved;
 	let config!: GisTokenClientConfig;
 	const requests: { prompt?: string }[] = [];
 	const revoke = vi.fn();
@@ -33,7 +39,8 @@ function setup({ connected = false, clientId = 'cid', needsTap = false } = {}) {
 		flag: { get: () => flag, set: (v) => void (flag = v) },
 		loadGis: async () => gis,
 		now: () => time,
-		needsTapForToken: () => needsTap
+		needsTapForToken: () => needsTap,
+		tokenStore: { get: () => stored, set: (v) => void (stored = v) }
 	});
 	return {
 		auth,
@@ -42,7 +49,8 @@ function setup({ connected = false, clientId = 'cid', needsTap = false } = {}) {
 		getConfig: () => config,
 		isFlagged: () => flag,
 		advance: (ms: number) => void (time += ms),
-		setReply: (r: typeof reply) => void (reply = r)
+		setReply: (r: typeof reply) => void (reply = r),
+		stored: () => stored
 	};
 }
 
@@ -95,6 +103,26 @@ describe('google auth', () => {
 		const t = setup({ connected: true, needsTap: true });
 		expect(await t.auth.restore()).toBe('needs-reconnect');
 		expect(t.requests).toHaveLength(0);
+	});
+
+	it('restore() reuses a saved token that has not expired', async () => {
+		const t = setup({
+			connected: true,
+			needsTap: true,
+			saved: { token: 'old', expiresAt: 1_000_000 + 30 * 60_000 }
+		});
+		expect(await t.auth.restore()).toBe('connected');
+		expect(await t.auth.getToken()).toBe('old');
+		expect(t.requests).toHaveLength(0);
+
+		const expired = setup({ connected: true, needsTap: true, saved: { token: 'x', expiresAt: 1 } });
+		expect(await expired.auth.restore()).toBe('needs-reconnect');
+	});
+
+	it('saves new tokens', async () => {
+		const t = setup({ connected: true });
+		await t.auth.restore();
+		expect(t.stored()?.token).toBe('tok');
 	});
 
 	it('moves to needs-reconnect when silent auth fails', async () => {

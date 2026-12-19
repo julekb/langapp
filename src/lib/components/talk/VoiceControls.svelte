@@ -47,6 +47,9 @@
 	let lastSpoken: string | null = null;
 	let destroyed = false;
 
+	/** Said before listening on iPhone when nothing was just spoken (see listen.ts). */
+	const cueFor = (l: string) => (l.startsWith('es') ? '¿Sí?' : 'Yes?');
+
 	const handsFreeOn = $derived(hfState !== 'idle');
 	const statusLabel = $derived(
 		hfState === 'listening' ? 'Listening' : hfState === 'thinking' ? 'Thinking' : 'Speaking'
@@ -102,7 +105,7 @@
 		note = '';
 		interim = '';
 		micListening = true;
-		micHandle = listen({ lang, silenceMs, onInterim: (t) => (interim = t) });
+		micHandle = listen({ lang, silenceMs, cue: cueFor(lang), onInterim: (t) => (interim = t) });
 		const h = micHandle;
 		void h.done.then((out) => {
 			if (micHandle !== h) return;
@@ -116,11 +119,11 @@
 
 	async function startHandsFree() {
 		silence();
-		micHandle?.abort();
+		micHandle?.abort('hands-free started');
 		note = '';
 		interim = '';
 		const loop = createHandsFree({
-			listen: makeListen({ lang, silenceMs }),
+			listen: makeListen({ lang, silenceMs, cue: cueFor(lang) }),
 			speak: async (text, signal) => {
 				if (voice) await speakText(text, { voice, rate, signal });
 			},
@@ -164,7 +167,7 @@
 	onDestroy(() => {
 		destroyed = true;
 		silence();
-		micHandle?.abort();
+		micHandle?.abort('left the chat');
 		hf?.stop();
 		void lock.release();
 	});
