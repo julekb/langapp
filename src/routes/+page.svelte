@@ -5,6 +5,7 @@
 	import { readSettings, type AppSettings } from '#lib/settings/index.js';
 	import { getSyncEngine, type SyncStatus } from '#lib/sync/index.js';
 	import { formatToday, languageLabel, summarizeQueue } from '#lib/today/summary.js';
+	import { noteBlock, writeTopicQuery, type NoteBlock } from '#lib/today/notes-block.js';
 
 	let loading = $state(true);
 	let error = $state('');
@@ -12,6 +13,7 @@
 	let queueCount = $state(0);
 	let now = $state(Date.now());
 	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
+	let notes = $state<NoteBlock | null>(null);
 
 	function syncText(s: SyncStatus): string {
 		switch (s.kind) {
@@ -41,6 +43,9 @@
 			now = Date.now();
 			settings = await readSettings(createRepos(db));
 			queueCount = (await loadSession(db, now)).length;
+			const repos = createRepos(db);
+			const latest = await repos.notes.latest();
+			notes = noteBlock(latest, latest ? await repos.topics.listByNote(latest.id) : []);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -124,12 +129,12 @@
 				</a>
 			</li>
 			<li>
-				<div class="row disabled" aria-disabled="true" data-testid="writing-row">
+				<a class="row" href={resolve('/write')} data-testid="writing-row">
 					<span class="row-text">
 						<span class="row-title">Writing</span>
-						<span class="row-sub">Coming soon</span>
 					</span>
-				</div>
+					<span class="chev" aria-hidden="true">›</span>
+				</a>
 			</li>
 			<li>
 				<div class="row disabled" aria-disabled="true" data-testid="conversation-row">
@@ -140,6 +145,29 @@
 				</div>
 			</li>
 		</ul>
+
+		{#if notes}
+			<h2 class="section">From your notes</h2>
+			<p class="note-title" data-testid="note-title">{notes.title}</p>
+			{#if notes.topics.length}
+				<ul class="rows" data-testid="note-topics">
+					{#each notes.topics as topic (topic.id)}
+						<li>
+							<a
+								class="row"
+								href={resolve('/write') + writeTopicQuery(topic.id)}
+								data-testid="note-topic"
+							>
+								<span class="row-text">
+									<span class="row-title">{topic.name}</span>
+								</span>
+								<span class="chev" aria-hidden="true">›</span>
+							</a>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		{/if}
 
 		{#if !summary.done}
 			<a class="continue" href={resolve('/review')}>Continue</a>
@@ -228,6 +256,11 @@
 	}
 	.row-sub {
 		font-size: 15px;
+	}
+	.note-title {
+		margin: 0 0 8px;
+		font-size: 17px;
+		font-weight: 600;
 	}
 	.chev {
 		color: var(--chevron);
