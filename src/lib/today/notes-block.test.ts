@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Note, Topic } from '#lib/db/types.js';
-import { noteBlock, writeTopicQuery } from './notes-block';
+import { noteBlock, talkTopicQuery, writeTopicQuery } from './notes-block';
 
 const base = { created_at: 1, updated_at: 1, deleted_at: null };
 
@@ -53,5 +53,12 @@ describe('noteBlock', () => {
 describe('writeTopicQuery', () => {
 	it('encodes the topic id', () => {
 		expect(writeTopicQuery('a&b')).toBe('?topic=a%26b');
+	});
+});
+
+describe('topic queries', () => {
+	it('builds the Write and Talk preselect query strings', () => {
+		expect(writeTopicQuery('a b')).toBe('?topic=a%20b');
+		expect(talkTopicQuery('a b')).toBe('?topic=a%20b');
 	});
 });
