@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conversationSub, formatToday, languageLabel, summarizeQueue } from './summary';
+import { conversationSub, languageLabel, summarizeQueue } from './summary';
 
 describe('summarizeQueue', () => {
 	it('is done with no cards', () => {
@@ -15,14 +15,6 @@ describe('summarizeQueue', () => {
 		expect(summarizeQueue(24).minutes).toBe(8);
 		// 10 cards x 20 s = 200 s = 3.33 min, so 4
 		expect(summarizeQueue(10).minutes).toBe(4);
-	});
-});
-
-describe('formatToday', () => {
-	it('gives weekday, day and month', () => {
-		// 18 Dec 2026 is a Friday (local time, midday to avoid timezone edges).
-		const noon = new Date(2026, 11, 18, 12).getTime();
-		expect(formatToday(noon, 'en-GB')).toBe('Friday 18 December');
 	});
 });
 

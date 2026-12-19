@@ -7,6 +7,11 @@ test('Today shows the queue count, links to settings, and Done after review', as
 
 	await page.goto('/');
 	await expect(page.getByTestId('flashcards-sub')).toContainText('3 cards');
+	await expect(page.getByTestId('words-total')).toHaveText('3');
+	await expect(page.getByTestId('words-new')).toHaveText('3');
+	await expect(
+		page.getByText(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)/)
+	).toHaveCount(0);
 	await expect(page.getByTestId('writing-row')).toHaveAttribute('href', /\/write$/);
 	await expect(page.getByRole('heading', { name: 'From your notes' })).toHaveCount(0);
 	await expect(page.getByTestId('conversation-row')).toHaveAttribute('href', /\/talk$/);
@@ -29,6 +34,8 @@ test('Today shows the queue count, links to settings, and Done after review', as
 	await page.getByRole('link', { name: 'Back to Today' }).click();
 	await expect(page.getByTestId('flashcards-sub')).toContainText('Done');
 	await expect(page.getByTestId('flashcards-row')).toHaveAttribute('data-done', 'true');
+	await expect(page.getByTestId('words-known')).toHaveText('3');
+	await expect(page.getByTestId('words-new')).toHaveText('0');
 	await expect(page.getByRole('link', { name: 'Continue' })).toHaveCount(0);
 });
 

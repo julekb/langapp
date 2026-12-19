@@ -13,12 +13,9 @@
 		storageWarning,
 		type StorageWarning
 	} from '#lib/storage/index.js';
-	import {
-		conversationSub,
-		formatToday,
-		languageLabel,
-		summarizeQueue
-	} from '#lib/today/summary.js';
+	import { conversationSub, languageLabel, summarizeQueue } from '#lib/today/summary.js';
+	import { loadVocabStats, type VocabStats } from '#lib/today/vocab.js';
+	import WordsCard from '#lib/components/WordsCard.svelte';
 	import {
 		noteBlock,
 		talkTopicQuery,
@@ -31,11 +28,11 @@
 	let settings = $state<AppSettings | null>(null);
 	let queueCount = $state(0);
 	let conversationCount = $state(0);
-	let now = $state(Date.now());
 	let syncStatus = $state<SyncStatus>({ kind: 'idle' });
 	let notes = $state<NoteBlock | null>(null);
 	let warning = $state<StorageWarning | null>(null);
 	let nudge = $state(false);
+	let vocab = $state<VocabStats | null>(null);
 
 	const refreshWarning = () =>
 		loadStorageFacts().then(
@@ -68,17 +65,17 @@
 	}
 
 	const summary = $derived(summarizeQueue(queueCount));
-	const today = $derived(formatToday(now));
 
 	async function load() {
 		try {
 			const db = await openMainDb();
-			now = Date.now();
+			const now = Date.now();
 			settings = await readSettings(createRepos(db));
 			queueCount = (await loadSession(db, now)).length;
 			const repos = createRepos(db);
 			conversationCount = (await repos.conversations.list()).length;
 			const latest = await repos.notes.latest();
+			vocab = await loadVocabStats(db, now);
 			notes = noteBlock(latest, latest ? await repos.topics.listByNote(latest.id) : []);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -112,7 +109,6 @@
 
 <div class="page">
 	<header class="top">
-		<p class="date secondary">{today}</p>
 		{#if settings}
 			<a class="study" href={resolve('/settings')}>
 				{languageLabel(settings.language, settings.level)}
@@ -215,6 +211,11 @@
 			</li>
 		</ul>
 
+		{#if vocab && vocab.total > 0}
+			<h2 class="section">Your words</h2>
+			<WordsCard stats={vocab} />
+		{/if}
+
 		{#if notes}
 			<h2 class="section">From your notes</h2>
 			<p class="note-title" data-testid="note-title">{notes.title}</p>
@@ -279,10 +280,6 @@
 		flex-direction: column;
 		gap: 4px;
 		margin-bottom: 4px;
-	}
-	.date {
-		margin: 0;
-		font-size: 15px;
 	}
 	.study {
 		display: inline-flex;
