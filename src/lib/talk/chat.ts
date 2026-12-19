@@ -3,6 +3,7 @@ import { getAiProvider, type AiMessage } from '#lib/ai/index.js';
 import { getRepos, type Conversation, type ConversationMessage } from '#lib/db/index.js';
 import { formatClassDate } from '#lib/notes/index.js';
 import { readSettings } from '#lib/settings/index.js';
+import { loadCheckinMaterial } from './checkin.js';
 import {
 	START_MESSAGE,
 	TOPIC_LABELS,
@@ -24,12 +25,11 @@ export interface TopicChoice {
 type Repos = Awaited<ReturnType<typeof getRepos>>;
 type Word = { front: string; back: string };
 
-/** Cards due now, or lapsed ones for the check-in. */
-async function dueWords(repos: Repos, now: number, lapsedFirst = false): Promise<Word[]> {
+/** Cards due now. */
+async function dueWords(repos: Repos, now: number): Promise<Word[]> {
 	const states = await repos.cardState.listDue(now);
-	const ordered = lapsedFirst ? [...states].sort((a, b) => b.lapses - a.lapses) : states;
 	const found = await Promise.all(
-		ordered.slice(0, MAX_WORDS).map((s) => repos.cards.get(s.card_id))
+		states.slice(0, MAX_WORDS).map((s) => repos.cards.get(s.card_id))
 	);
 	return found.filter((c) => c && !c.deleted_at).map((c) => ({ front: c!.front, back: c!.back }));
 }
@@ -78,8 +78,7 @@ export async function loadTopicMaterial(
 			};
 		}
 		case 'checkin':
-			// Placeholder material: C7 replaces it with reviews, topics and writing mistakes.
-			return { kind: 'checkin', words: await dueWords(repos, now, true) };
+			return loadCheckinMaterial(repos, now);
 		case 'custom': {
 			const text = choice.ref?.trim();
 			if (!text) throw new Error('Write what you want to practice');

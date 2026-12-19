@@ -56,3 +56,47 @@ test('Talk: options without material are disabled, no key shows a link', async (
 	);
 	await expect(page.getByRole('link', { name: 'Open Settings' })).toBeVisible();
 });
+
+test('Talk: finish shows summary, add a word, it appears in Cards, reopen shows summary', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		const prev = window.__langappFakeAi as unknown as Record<string, unknown>;
+		window.__langappFakeAi = {
+			...prev,
+			async complete() {
+				return {
+					mistakes: [
+						{ wrong: 'Soy cansado', right: 'Estoy cansado', explanation: 'Temporary state' }
+					],
+					new_words: [{ front: 'la pizza', back: 'pizza', example: 'Quiero una pizza.' }],
+					next_steps: ['Practise ser vs estar']
+				};
+			}
+		} as never;
+	});
+	await page.goto('/talk');
+	await page.getByLabel('What do you want to practice?').fill('dinner');
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
+	await expect(page.locator('.bubble.assistant').first()).toContainText('Hola');
+	await page.getByLabel('Your message').fill('Soy cansado');
+	await page.getByTestId('send').click();
+	await expect(page.locator('.bubble.assistant').nth(1)).toContainText('Muy bien');
+
+	await page.getByTestId('finish').click();
+	const summary = page.getByTestId('summary');
+	await expect(summary).toContainText('Estoy cansado');
+	await expect(summary).toContainText('Practise ser vs estar');
+	await expect(page.getByTestId('send')).toHaveCount(0);
+	await expect(page.getByLabel('Add word 1')).toBeChecked();
+	await page.getByRole('button', { name: /Add 1 word as cards/ }).click();
+	await expect(page.getByTestId('added')).toContainText('Added 1 card');
+
+	await page.reload();
+	await expect(page.getByTestId('summary')).toContainText('Estoy cansado');
+	await expect(page.getByLabel('Add word 1')).toBeDisabled();
+	await expect(page.getByText('already in cards')).toBeVisible();
+
+	await page.goto('/cards');
+	await expect(page.getByRole('link', { name: /la pizza/ })).toContainText('pizza');
+});
