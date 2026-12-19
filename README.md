@@ -67,11 +67,17 @@ Failures are `AiError` with a `code` and a user-safe `message`.
 Faking the provider (no real API calls in tests):
 
 - Unit tests: `setAiProviderForTests(fake)` (and `setAiProviderForTests(null)` to restore).
-- Playwright: `page.addInitScript(() => { window.__langappFakeAi = { complete: async () => ... }; })`. The hook is only honoured in dev and when built with `VITE_E2E=1` (the Playwright config does this), never in the deployed build.
+- Playwright: `page.addInitScript(() => { window.__langappFakeAi = { complete: async () => ..., stream: async function* () { ... } }; })`. The hook is only honoured in dev and when built with `VITE_E2E=1` (the Playwright config does this), never in the deployed build.
+
+## Talk (conversation)
+
+The Talk tab is a tutor chat: pick a topic (Vocab, Grammar, Last class, Check-in, or your own text), and replies stream in. Code is in `src/lib/talk/` (prompts, chat flow, summary, check-in material) and `src/routes/talk/`. Conversations and their messages are synced (`conversations`, `conversation_messages`). The tutor corrects mistakes briefly in its replies; Finish gives a summary (mistakes, new words, next steps) and lets you add new words as cards (tag `talk`). Conversation, summary and check-in use `claude-haiku-5-5` by default; change them in Settings. Only the last 30 messages are sent with each reply, to keep cost down.
+
+Voice (`src/lib/speech/`): a mic button for one spoken message, spoken replies, and hands-free mode (listen, send, speak, repeat until Stop). Hands-free keeps the screen on with the Wake Lock API and needs the app open. Voice works best in Chrome (on Mac, install the app from Chrome). Speech recognition is off in Firefox and unreliable in iPhone Safari; the mic and hands-free buttons are hidden where the browser has no recognition. Voice options are in Settings, Voice.
 
 ## Deploy
 
-Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, tests, build, deploy to GitHub Pages). One-time: in the repo settings, Pages, set Source to GitHub Actions.
+Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, unit tests, Playwright e2e, build, deploy to GitHub Pages). Pull requests run the same checks in `.github/workflows/ci.yml`. One-time: in the repo settings, Pages, set Source to GitHub Actions.
 
 ## Notes for developers
 

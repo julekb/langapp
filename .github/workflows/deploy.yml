@@ -30,6 +30,11 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
+      - run: npx playwright install --with-deps chromium
+      # The e2e build must not use the Pages base path, and its output is replaced by the real build below.
+      - run: npm run test:e2e
+        env:
+          BASE_PATH: ''
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
