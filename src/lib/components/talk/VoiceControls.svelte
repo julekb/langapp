@@ -1,0 +1,262 @@
+<script lang="ts">
+	import { onDestroy, onMount } from 'svelte';
+	import { getRepos } from '#lib/db/index.js';
+	import { getVoiceSettings, readSettings } from '#lib/settings/index.js';
+	import {
+		createHandsFree,
+		describeSpeechError,
+		findVoice,
+		listen,
+		makeListen,
+		recognitionSupported,
+		speakText,
+		wakeLock,
+		type HandsFree,
+		type HandsFreeState,
+		type ListenHandle
+	} from '#lib/speech/index.js';
+
+	interface Props {
+		/** The tutor's latest finished reply (a new `id` means a new reply to speak). */
+		reply: { id: string; text: string } | null;
+		/** True while the page is sending or streaming. */
+		busy: boolean;
+		/** Heard text for the user to edit and send. */
+		onHeard: (text: string) => void;
+		/** Hands-free turn: send the text, stream the reply, return its final text. */
+		respond: (text: string) => Promise<string>;
+	}
+	let { reply, busy, onHeard, respond }: Props = $props();
+
+	let canListen = $state(false);
+	let canSpeak = $state(false);
+	let speakOn = $state(false);
+	let rate = 1;
+	let silenceMs = 2000;
+	let lang = 'es-ES';
+	let voice: SpeechSynthesisVoice | null = null;
+
+	let micListening = $state(false);
+	let interim = $state('');
+	let hfState = $state<HandsFreeState>('idle');
+	let note = $state('');
+	let speakAbort: AbortController | null = null;
+	let micHandle: ListenHandle | null = null;
+	let hf: HandsFree | null = null;
+	const lock = wakeLock();
+	let lastSpoken: string | null = null;
+	let destroyed = false;
+
+	const handsFreeOn = $derived(hfState !== 'idle');
+	const statusLabel = $derived(
+		hfState === 'listening' ? 'Listening' : hfState === 'thinking' ? 'Thinking' : 'Speaking'
+	);
+
+	onMount(async () => {
+		canListen = recognitionSupported();
+		canSpeak = typeof speechSynthesis !== 'undefined';
+		lastSpoken = reply?.id ?? null;
+		try {
+			const repos = await getRepos();
+			const v = await getVoiceSettings(repos);
+			lang = (await readSettings(repos)).language;
+			speakOn = v.speakReplies;
+			rate = v.speechRate;
+			silenceMs = v.silenceMs;
+			if (canSpeak) voice = await findVoice(lang);
+		} catch {
+			/* defaults */
+		}
+		if (destroyed) return;
+		if (!voice) canSpeak = false;
+	});
+
+	/** Stops any spoken reply. Also called by the page when the user types. */
+	export function silence() {
+		speakAbort?.abort();
+		speakAbort = null;
+	}
+
+	$effect(() => {
+		const r = reply;
+		if (!r || r.id === lastSpoken) return;
+		lastSpoken = r.id;
+		// Hands-free speaks through its own loop.
+		if (!speakOn || !canSpeak || !voice || hf) return;
+		silence();
+		speakAbort = new AbortController();
+		void speakText(r.text, { voice, rate, signal: speakAbort.signal });
+	});
+
+	function toggleSpeaker() {
+		speakOn = !speakOn;
+		if (!speakOn) silence();
+	}
+
+	function mic() {
+		if (micListening) {
+			micHandle?.stop();
+			return;
+		}
+		silence();
+		note = '';
+		interim = '';
+		micListening = true;
+		micHandle = listen({ lang, silenceMs, onInterim: (t) => (interim = t) });
+		const h = micHandle;
+		void h.done.then((out) => {
+			if (micHandle !== h) return;
+			micHandle = null;
+			micListening = false;
+			interim = '';
+			if (out.ok) onHeard(out.text);
+			else note = describeSpeechError(out.error) ?? '';
+		});
+	}
+
+	async function startHandsFree() {
+		silence();
+		micHandle?.abort();
+		note = '';
+		interim = '';
+		const loop = createHandsFree({
+			listen: makeListen({ lang, silenceMs }),
+			speak: async (text, signal) => {
+				if (voice) await speakText(text, { voice, rate, signal });
+			},
+			respond,
+			onError: (code) => {
+				const msg = describeSpeechError(code);
+				if (msg) note = msg;
+				else if (code !== 'no-speech' && code !== 'aborted') note = code;
+				// Fatal errors end the loop; the state callback below cleans up.
+				if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'unsupported')
+					stopHandsFree();
+			}
+		});
+		hf = loop;
+		loop.subscribe((s) => (hfState = s));
+		loop.onInterim((t) => (interim = t));
+		void lock.request();
+		loop.start();
+	}
+
+	function stopHandsFree() {
+		hf?.stop();
+		hf = null;
+		hfState = 'idle';
+		interim = '';
+		void lock.release();
+	}
+
+	// If the loop ends by itself (error), release the lock and forget it.
+	$effect(() => {
+		if (hfState === 'idle' && hf) {
+			hf = null;
+			void lock.release();
+		}
+	});
+
+	onDestroy(() => {
+		destroyed = true;
+		silence();
+		micHandle?.abort();
+		hf?.stop();
+		void lock.release();
+	});
+</script>
+
+{#if canListen || canSpeak}
+	<div class="voice">
+		{#if handsFreeOn}
+			<div class="hf" data-testid="hf-panel">
+				<p class="status" role="status" data-testid="hf-status">{statusLabel}</p>
+				<p class="interim secondary" data-testid="hf-interim">{interim}</p>
+				<button type="button" class="big" onclick={stopHandsFree} data-testid="hf-stop">
+					Stop
+				</button>
+			</div>
+		{:else}
+			<div class="row">
+				{#if canListen}
+					<button
+						type="button"
+						onclick={mic}
+						disabled={busy}
+						aria-pressed={micListening}
+						data-testid="mic"
+					>
+						{micListening ? 'Listening… tap to finish' : 'Mic'}
+					</button>
+					<button type="button" onclick={startHandsFree} disabled={busy} data-testid="hf-start">
+						Hands-free
+					</button>
+				{/if}
+				{#if canSpeak}
+					<button
+						type="button"
+						onclick={toggleSpeaker}
+						aria-pressed={speakOn}
+						data-testid="speaker"
+					>
+						Speaker {speakOn ? 'on' : 'off'}
+					</button>
+				{/if}
+			</div>
+			{#if micListening && interim}
+				<p class="interim secondary" data-testid="mic-interim">{interim}</p>
+			{/if}
+		{/if}
+		{#if note}
+			<p class="error" role="alert" data-testid="voice-note">{note}</p>
+		{/if}
+	</div>
+{/if}
+
+<style>
+	.voice {
+		padding: 4px 0;
+	}
+	.row {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.row button[aria-pressed='true'] {
+		font-weight: 600;
+	}
+	.hf {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		padding: 8px 0;
+	}
+	.status {
+		font-size: 20px;
+		font-weight: 600;
+		margin: 0;
+	}
+	.interim {
+		margin: 0;
+		min-height: 1.4em;
+		text-align: center;
+	}
+	.big {
+		width: 100%;
+		min-height: 56px;
+		font-size: 18px;
+		font-weight: 600;
+		border-radius: 14px;
+		border: 0;
+		background: var(--primary);
+		color: var(--primary-text);
+	}
+	.error {
+		color: #b3261e;
+		margin: 4px 0;
+	}
+	button:disabled {
+		opacity: 0.5;
+	}
+</style>
