@@ -465,6 +465,29 @@
 		{#if googleMessage}
 			<p class="secondary" role="status">{googleMessage}</p>
 		{/if}
+		<details class="help">
+			<summary>Google Cloud setup for Doc import</summary>
+			<ol>
+				<li>
+					Open console.cloud.google.com and pick your langapp project. APIs &amp; Services, Library,
+					search <b>Google Docs API</b>, Enable.
+				</li>
+				<li>
+					Google Auth Platform (OAuth consent screen), Data access, Add or remove scopes. Tick
+					<code>…/auth/documents.readonly</code> (or paste
+					<code>https://www.googleapis.com/auth/documents.readonly</code>), Update, Save.
+				</li>
+				<li>
+					If the app is still in Testing: Audience, Test users, Add users, enter your Google
+					account, Save.
+				</li>
+				<li>
+					In the app: Import notes, paste the Doc link, Fetch doc. Google asks once to let the app
+					see your Docs; allow it. If you see "Google hasn't verified this app", choose Advanced,
+					then Continue.
+				</li>
+			</ol>
+		</details>
 		<div class="rows">
 			<div class="row">
 				<span>Drive folder</span>
@@ -744,6 +767,23 @@
 		accent-color: var(--primary);
 	}
 	.value,
+	.help {
+		margin: 0 16px 16px;
+		font-size: 15px;
+	}
+	.help summary {
+		cursor: pointer;
+		color: var(--text-secondary);
+	}
+	.help ol {
+		padding-left: 20px;
+	}
+	.help li {
+		margin-bottom: 8px;
+	}
+	.help code {
+		word-break: break-all;
+	}
 	.secondary {
 		color: var(--text-secondary);
 	}

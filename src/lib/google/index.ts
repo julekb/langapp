@@ -1,7 +1,7 @@
 import { isIOS } from '../platform/index';
 import { getRepos } from '../db/index';
 import { createGoogleConfig } from './config';
-import { createGoogleAuth, DRIVE_READONLY_SCOPE, type ConnectedFlagStore } from './auth';
+import { createGoogleAuth, DOCS_READONLY_SCOPE, type ConnectedFlagStore } from './auth';
 import { createDriveClient, type DriveClient } from './drive';
 import { createDocsClient, type DocsClient } from './docs';
 
@@ -115,5 +115,6 @@ export const drive: DriveClient = createDriveClient({
 
 /** Doc import. Asks for the extra read scope on first use (call from a tap). */
 export const docs: DocsClient = createDocsClient({
-	getToken: () => googleAuth.getScopedToken(DRIVE_READONLY_SCOPE)
+	getToken: () => googleAuth.getScopedToken(DOCS_READONLY_SCOPE),
+	onBadToken: (missing) => googleAuth.forgetScope(DOCS_READONLY_SCOPE, missing)
 });

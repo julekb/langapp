@@ -39,6 +39,8 @@
 	let loading = $state(false);
 	let saving = $state(false);
 	let error = $state('');
+	/** Google needs a tap to (re)grant Doc access: the fetch button becomes Reconnect. */
+	let needsReconnect = $state(false);
 	let title = $state('');
 	let words = $state<WordRow[]>([]);
 	let topics = $state<TopicRow[]>([]);
@@ -89,12 +91,18 @@
 		}
 		fetching = true;
 		error = '';
+		needsReconnect = false;
 		try {
 			const fetched = await docs.fetchDocText(id);
+			if (!fetched.trim()) {
+				error = 'That Doc is empty.';
+				return;
+			}
 			text = joinNotesText(text, fetched);
 			fetchedLink = docLink.trim();
 		} catch (e) {
-			error = isGoogleError(e) || e instanceof Error ? e.message : String(e);
+			needsReconnect = isGoogleError(e, 'auth-needed');
+			error = e instanceof Error ? e.message : String(e);
 		} finally {
 			fetching = false;
 		}
@@ -143,7 +151,7 @@
 			/>
 		</label>
 		<button class="fetch" disabled={!docLink.trim() || fetching} onclick={fetchDoc}>
-			{fetching ? 'Fetching…' : 'Fetch doc'}
+			{fetching ? 'Fetching…' : needsReconnect ? 'Reconnect and fetch' : 'Fetch doc'}
 		</button>
 		<label class="field">
 			<span>Notes</span>

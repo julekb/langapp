@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGoogleAuth, DRIVE_FILE_SCOPE, SILENT_TIMEOUT_MS } from './auth';
+import { createGoogleAuth, DOCS_READONLY_SCOPE, DRIVE_FILE_SCOPE, SILENT_TIMEOUT_MS } from './auth';
 import { isGoogleError } from './errors';
 import type { GisApi, GisTokenClientConfig } from './gis';
 
@@ -258,5 +258,44 @@ describe('silent sign-in with a hint', () => {
 			loadGis: async () => gis as never
 		});
 		expect(await auth.restore()).toBe('needs-reconnect');
+	});
+
+	describe('getScopedToken (Doc import)', () => {
+		it('asks for the Docs scope, then reuses the token', async () => {
+			const t = setup();
+			t.setReply((c) =>
+				c.callback({
+					access_token: 'docs',
+					expires_in: 3600,
+					scope: `${DRIVE_FILE_SCOPE} ${c.scope}`
+				})
+			);
+			expect(await t.auth.getScopedToken(DOCS_READONLY_SCOPE)).toBe('docs');
+			expect(t.getConfig().scope).toBe(DOCS_READONLY_SCOPE);
+			expect(t.getConfig().include_granted_scopes).toBe(true);
+			expect(await t.auth.getScopedToken(DOCS_READONLY_SCOPE)).toBe('docs');
+			expect(t.requests).toHaveLength(1);
+		});
+
+		it('rejects when the user unchecked the permission, and shows consent next time', async () => {
+			const t = setup();
+			t.setReply((c) =>
+				c.callback({ access_token: 'x', expires_in: 3600, scope: DRIVE_FILE_SCOPE })
+			);
+			const err = await t.auth.getScopedToken(DOCS_READONLY_SCOPE).catch((e) => e);
+			expect(isGoogleError(err, 'auth-needed')).toBe(true);
+			expect(err.message).toMatch(/Reconnect/);
+			t.setReply((c) => c.callback({ access_token: 'ok', expires_in: 3600, scope: c.scope }));
+			expect(await t.auth.getScopedToken(DOCS_READONLY_SCOPE)).toBe('ok');
+			expect(t.requests[1].prompt).toBe('consent');
+		});
+
+		it('forgetScope drops the cached token', async () => {
+			const t = setup();
+			await t.auth.getScopedToken(DOCS_READONLY_SCOPE);
+			t.auth.forgetScope(DOCS_READONLY_SCOPE, false);
+			await t.auth.getScopedToken(DOCS_READONLY_SCOPE);
+			expect(t.requests).toHaveLength(2);
+		});
 	});
 });
