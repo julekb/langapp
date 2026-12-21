@@ -3,8 +3,9 @@ import { AiError, setAiProviderForTests, type AiProvider } from '../ai';
 import { createRepos } from '../db/repos';
 import { openTestDb } from '../db/testing';
 
-const repos = createRepos(await openTestDb());
-vi.mock('#lib/db/index.js', () => ({ getRepos: async () => repos }));
+const db = await openTestDb();
+const repos = createRepos(db);
+vi.mock('#lib/db/index.js', () => ({ getRepos: async () => repos, openMainDb: async () => db }));
 
 const summary = await import('./summary');
 const chat = await import('./chat');

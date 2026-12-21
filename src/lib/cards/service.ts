@@ -1,13 +1,8 @@
 /** Card operations for the Cards tab: they combine the card and scheduling repositories. */
-import { getRepos, type Card, type CardInput, type CardState } from '#lib/db/index.js';
-import { readSettings } from '#lib/settings/index.js';
-import {
-	buildQueue,
-	createInitialState,
-	endOfLocalDay,
-	startOfLocalDay,
-	type SrsCardState
-} from '#lib/srs/index.js';
+import { getRepos, openMainDb, type Card, type CardInput } from '#lib/db/index.js';
+import { todayQueue } from '#lib/review/session.js';
+import { startOfLocalDay } from '#lib/srs/index.js';
+import { addCards } from './add';
 
 export interface CardRowData {
 	card: Card;
@@ -16,12 +11,19 @@ export interface CardRowData {
 	isNew: boolean;
 }
 
-/** Create a card together with its initial scheduling state. */
-export async function createCard(input: CardInput, now = Date.now()): Promise<Card> {
-	const { cards, cardState } = await getRepos();
-	const card = await cards.create(input);
-	await cardState.save({ card_id: card.id, ...createInitialState(now) });
-	return card;
+/**
+ * Create a card together with its initial scheduling state.
+ * Returns null when the word is already a card and `allowDuplicate` is not set.
+ */
+export async function createCard(
+	input: CardInput,
+	now = Date.now(),
+	allowDuplicate = false
+): Promise<Card | null> {
+	const { added } = await addCards(await openMainDb(), [{ ...input, allowDuplicate }], {
+		now: () => now
+	});
+	return added[0] ?? null;
 }
 
 export async function updateCard(id: string, input: CardInput): Promise<Card | null> {
@@ -62,40 +64,9 @@ export async function listTags(): Promise<string[]> {
 	return cards.tags();
 }
 
-function toSrs(s: CardState): SrsCardState {
-	return {
-		due: s.due,
-		stability: s.stability,
-		difficulty: s.difficulty,
-		elapsed_days: s.elapsed_days,
-		scheduled_days: s.scheduled_days,
-		learning_steps: s.learning_steps,
-		reps: s.reps,
-		lapses: s.lapses,
-		state: s.state as SrsCardState['state'],
-		last_review: s.last_review
-	};
-}
-
-/** Cards in today's review queue (due learning and review cards plus new cards up to the daily limit). */
+/** How many cards today's review queue holds. */
 export async function dueCount(now = Date.now()): Promise<number> {
-	const repos = await getRepos();
-	const [states, logs, { newPerDay }] = await Promise.all([
-		repos.cardState.listAll(),
-		repos.reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
-		readSettings(repos)
-	]);
-	const queue = buildQueue(
-		states.map((s) => ({ id: s.card_id, state: toSrs(s) })),
-		now,
-		logs.map((l) => ({
-			cardId: l.card_id,
-			state: l.state as SrsCardState['state'],
-			reviewedAt: l.reviewed_at
-		})),
-		{ newPerDay }
-	);
-	return queue.all.length;
+	return (await todayQueue(await openMainDb(), now)).length;
 }
 
 /** "Today", "Tomorrow", "In 3 days", "In 2 mo", or "New" for cards never reviewed. */

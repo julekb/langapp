@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { getAiProvider, isAiError } from '#lib/ai/index.js';
+	import { markDuplicates } from '#lib/cards/duplicates.js';
 	import { getRepos } from '#lib/db/index.js';
 	import { docs, isGoogleError, parseDocId } from '#lib/google/index.js';
 	import {
@@ -9,7 +10,6 @@
 		approveImport,
 		buildNotesImportMessage,
 		buildNotesImportSystem,
-		dedupe,
 		joinNotesText,
 		noteSourceFor,
 		parseClassDate,
@@ -71,7 +71,10 @@
 				schema: NOTES_IMPORT_SCHEMA
 			});
 			title = result.title;
-			words = dedupe(result.words, existing).map((w) => ({ ...w, selected: !w.duplicate }));
+			words = markDuplicates(
+				result.words,
+				existing.map((c) => c.front)
+			).map((w) => ({ ...w, selected: !w.duplicate }));
 			topics = result.topics.map((t) => ({ ...t, selected: true }));
 			reviewing = true;
 		} catch (e) {
@@ -117,7 +120,10 @@
 				text,
 				source: noteSourceFor(fetchedLink),
 				classDate: parseClassDate(classDate),
-				words: words.filter((w) => w.selected && w.front.trim() && w.back.trim()),
+				words: words
+					.filter((w) => w.selected && w.front.trim() && w.back.trim())
+					// Ticking a word flagged "already in cards" means: add it anyway.
+					.map((w) => ({ ...w, allowDuplicate: w.duplicate })),
 				topics: topics.filter((t) => t.selected && t.name.trim())
 			});
 			await goto(resolve('/notes'));
