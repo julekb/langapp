@@ -4,6 +4,8 @@ import { createRepos } from '../db/repos';
 import { openTestDb, openTestDbFromBytes } from '../db/testing';
 import { GoogleError } from '../google/errors';
 import type { DriveFileMeta } from '../google/drive';
+import { restoreBackup } from '../transfer/backup';
+import { syncAfterChanges } from './after-change';
 import { mergeInto } from './merge';
 import { createSyncEngine, type SyncEngine } from './engine';
 
@@ -11,6 +13,7 @@ import { createSyncEngine, type SyncEngine } from './engine';
 function fakeDrive() {
 	let bytes: Uint8Array | null = null;
 	let version = 0;
+	const calls = { downloads: 0, uploads: 0 };
 	const state = { offline: false, onBeforeUpdate: undefined as undefined | (() => Promise<void>) };
 	const meta = (): DriveFileMeta => ({
 		id: 'f1',
@@ -22,6 +25,7 @@ function fakeDrive() {
 	};
 	return {
 		state,
+		calls,
 		get version() {
 			return version;
 		},
@@ -36,6 +40,7 @@ function fakeDrive() {
 			},
 			async download() {
 				guard();
+				calls.downloads++;
 				return bytes!.slice();
 			},
 			async create(b: Uint8Array) {
@@ -46,6 +51,7 @@ function fakeDrive() {
 			},
 			async update(_id: string, b: Uint8Array) {
 				guard();
+				calls.uploads++;
 				await state.onBeforeUpdate?.();
 				bytes = b.slice();
 				version++;
@@ -378,6 +384,285 @@ describe('sync engine', () => {
 		await a.engine.sync();
 		expect(await a.repos.conversations.get('c1')).toBeNull();
 		expect(await snapshot(a)).toEqual(await snapshot(b));
+	});
+
+	describe('settles after receiving changes', () => {
+		const MIN = 60_000;
+		const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+		/** Sync after changes like the app does, with a short delay; counts the syncs started. */
+		function watch(d: Device) {
+			const seen = { syncs: 0 };
+			const stop = syncAfterChanges({
+				onWrite: (fn) => d.db.addWriteListener(fn),
+				engine: {
+					get busy() {
+						return d.engine.busy;
+					},
+					hasLocalChanges: () => d.engine.hasLocalChanges(),
+					sync: () => {
+						seen.syncs++;
+						return d.engine.sync();
+					}
+				},
+				canSync: () => true,
+				delayMs: 10
+			});
+			return { seen, stop };
+		}
+
+		/** `d` receives what is in Drive; then nobody edits and nothing more may happen. */
+		async function expectSettles(drive: ReturnType<typeof fakeDrive>, d: Device) {
+			const w = watch(d);
+			const { uploads, downloads } = drive.calls;
+			await d.engine.sync();
+			await wait(150);
+			w.stop();
+			expect(w.seen.syncs).toBe(0);
+			expect(drive.calls).toEqual({ downloads: downloads + 1, uploads });
+			expect(await d.engine.hasLocalChanges()).toBe(false);
+			// A later sync (app start, Sync now) finds nothing to do either.
+			await d.engine.sync();
+			expect(drive.calls).toEqual({ downloads: downloads + 1, uploads });
+		}
+
+		it('on a new device', async () => {
+			const drive = fakeDrive();
+			const a = await device(drive, 'A');
+			await a.repos.cards.create({ front: 'hola', back: 'hello' }, 'c1');
+			await a.repos.reviewLogs.append(log('la', 'c1', 1000));
+			await a.engine.sync();
+			const b = await device(drive, 'B');
+			await expectSettles(drive, b);
+			expect(await snapshot(b)).toEqual(await snapshot(a));
+		});
+
+		it.each([
+			['same clock', 0],
+			['sender 5 minutes ahead', 5 * MIN],
+			['sender 5 minutes behind', -5 * MIN]
+		])('on an existing device, %s', async (_name, skew) => {
+			const drive = fakeDrive();
+			const [a, b] = [await device(drive, 'A'), await device(drive, 'B')];
+			const t = 100 * MIN;
+			a.setNow(t + skew);
+			b.setNow(t);
+			await a.repos.cards.create({ front: 'hola', back: 'hello' }, 'c1');
+			await a.engine.sync();
+			await b.engine.sync();
+			a.setNow(t + skew + 2000);
+			b.setNow(t + 1000);
+			await a.repos.cards.create({ front: 'gato', back: 'cat' }, 'c2');
+			await a.repos.reviewLogs.append(log('la', 'c1', t + skew + 2000));
+			await a.engine.sync();
+			await expectSettles(drive, b);
+			expect(await snapshot(b)).toEqual(await snapshot(a));
+		});
+
+		it.each(['new', 'existing'])(
+			'and uploads an edit made during a sync, %s device',
+			async (kind) => {
+				const drive = fakeDrive();
+				const [a, b] = [await device(drive, 'A'), await device(drive, 'B')];
+				a.setNow(5 * MIN);
+				await a.repos.cards.create({ front: 'hola', back: 'hello' }, 'c1');
+				await a.engine.sync();
+				if (kind === 'existing') {
+					await b.engine.sync();
+					await a.repos.cards.create({ front: 'gato', back: 'cat' }, 'c2');
+					await a.engine.sync();
+				}
+				// B's edit lands at each step of the sync in turn.
+				const w = watch(b);
+				const syncing = b.engine.sync();
+				for (let i = 0; i < 40; i++) {
+					await b.repos.cards.create({ front: `during ${i}`, back: 'x' }, `d${i}`);
+				}
+				await syncing;
+				await wait(150);
+				w.stop();
+				expect(await b.engine.hasLocalChanges()).toBe(false);
+				const { uploads } = drive.calls;
+				await a.engine.sync();
+				expect(drive.calls.uploads).toBe(uploads);
+				expect(await snapshot(a)).toEqual(await snapshot(b));
+				expect(await a.repos.cards.count()).toBe(kind === 'existing' ? 42 : 41);
+			}
+		);
+
+		it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])(
+			'and never forgets a single edit made just before local read %i',
+			async (n) => {
+				const { a, b } = await twoDevices();
+				a.setNow(3000);
+				await a.repos.cards.create({ front: 'gato', back: 'cat' }, 'c2');
+				await a.engine.sync();
+				// `mergeInto(other, db)` reads the tables one by one: edit between those reads.
+				const all = b.db.all.bind(b.db);
+				let reads = 0;
+				b.db.all = (async (sql: string, params?: []) => {
+					if (!sql.includes('local_meta') && ++reads === n)
+						await b.repos.cards.update('c1', { back: 'edited' });
+					return all(sql, params);
+				}) as typeof b.db.all;
+				await b.engine.sync();
+				b.db.all = all as typeof b.db.all;
+				if (await b.engine.hasLocalChanges()) await b.engine.sync();
+				await a.engine.sync();
+				expect((await b.repos.cards.get('c1'))?.back).toBe((await a.repos.cards.get('c1'))?.back);
+				if (reads >= n) expect((await a.repos.cards.get('c1'))?.back).toBe('edited');
+			}
+		);
+
+		it('uploads an edit made while the upload runs', async () => {
+			const { drive, a, b } = await twoDevices();
+			a.setNow(3000);
+			await a.repos.cards.create({ front: 'uno', back: 'one' }, 'c2');
+			drive.state.onBeforeUpdate = async () => {
+				drive.state.onBeforeUpdate = undefined;
+				// Even a clock that was set back does not hide the edit.
+				a.setNow(500);
+				await a.repos.cards.create({ front: 'dos', back: 'two' }, 'c3');
+			};
+			await a.engine.sync();
+			expect(await a.engine.hasLocalChanges()).toBe(true);
+			await a.engine.sync();
+			await b.engine.sync();
+			expect(await b.repos.cards.count()).toBe(3);
+		});
+
+		it('uploads once after an update from a version that kept no digest', async () => {
+			const { drive, a } = await twoDevices();
+			await a.repos.meta.delete('sync_digest');
+			const { uploads } = drive.calls;
+			await a.engine.sync();
+			await a.engine.sync();
+			expect(drive.calls.uploads).toBe(uploads + 1);
+			expect(await a.engine.hasLocalChanges()).toBe(false);
+		});
+
+		it('a merge that changes nothing does not notify write listeners', async () => {
+			const { a, b } = await twoDevices();
+			let writes = 0;
+			b.db.addWriteListener(() => writes++);
+			expect((await mergeInto(b.db, a.db)).changed).toBe(0);
+			expect(writes).toBe(0);
+			await a.repos.cards.create({ front: 'gato', back: 'cat' }, 'c2');
+			expect((await mergeInto(b.db, a.db)).changed).toBe(1);
+			expect(writes).toBe(1);
+		});
+	});
+
+	describe('after restoring a backup', () => {
+		const restore = (d: Device, bytes: Uint8Array, now: number) =>
+			restoreBackup(d.db, bytes, openTestDbFromBytes, { now });
+
+		/** Every row, without the dates that a restore sets. */
+		async function content(d: Device) {
+			const all = await snapshot(d);
+			return Object.fromEntries(
+				Object.entries(all).map(([table, rows]) => [
+					table,
+					(rows as Record<string, unknown>[])
+						.filter((r) => !r.deleted_at)
+						.map((r): Record<string, unknown> => ({ ...r, updated_at: 0 }))
+				])
+			);
+		}
+
+		describe.each([
+			['A then B', ['a', 'b', 'a'] as const],
+			['B then A', ['b', 'a', 'b'] as const]
+		])('synced %s', (_name, order) => {
+			it.each([
+				['same clock', 0],
+				['B 5 minutes ahead', 300_000],
+				['B 5 minutes behind', -300_000]
+			])('both devices end with the backup, %s', async (_clock, skew) => {
+				const T = 1_000_000;
+				const { drive, a, b } = await twoDevices();
+				await a.repos.notes.create({ title: 'Old title', text: 't' }, 'n1');
+				await a.repos.cards.create({ front: 'perro', back: 'dog' }, 'c2');
+				await a.repos.reviewLogs.append(log('l1', 'c1', 2000));
+				const backup = await a.db.exportBytes();
+				const wanted = await content(a);
+				await a.engine.sync();
+				await b.engine.sync();
+
+				// After the backup: edits, reviews, a delete and an added card, seen by both.
+				a.setNow(T);
+				b.setNow(T + skew);
+				await b.repos.cards.update('c1', { back: 'changed' });
+				await b.repos.cardState.save(stateFor('c1', 7));
+				await b.repos.reviewLogs.append(log('l2', 'c1', T + skew));
+				await b.repos.cards.softDelete('c2');
+				await b.repos.cards.create({ front: 'tarde', back: 'late' }, 'c3');
+				await b.repos.notes.update('n1', { title: 'New title' });
+				await b.engine.sync();
+				await a.engine.sync();
+				expect((await a.repos.cards.get('c1'))?.back).toBe('changed');
+
+				a.setNow(T + 10_000);
+				b.setNow(T + 10_000 + skew);
+				await restore(a, backup, T + 10_000);
+				expect(await a.engine.hasLocalChanges()).toBe(true);
+				for (const who of order) await (who === 'a' ? a : b).engine.sync();
+
+				expect(await snapshot(a)).toEqual(await snapshot(b));
+				const { logs, ...rest } = await content(b);
+				expect({ ...rest, logs: wanted.logs }).toEqual(wanted);
+				expect(logs.map((l) => l.id)).toEqual(['l1', 'l2']);
+				expect(await b.repos.cards.get('c3')).toBeNull();
+
+				// Nothing left to do on either side.
+				const { uploads } = drive.calls;
+				await a.engine.sync();
+				await b.engine.sync();
+				expect(drive.calls.uploads).toBe(uploads);
+			});
+		});
+
+		it('wins over an older edit that this device has not received yet', async () => {
+			const { a, b } = await twoDevices();
+			const backup = await a.db.exportBytes();
+			b.setNow(3000);
+			await b.repos.cards.update('c1', { back: 'changed' });
+			await b.engine.sync();
+			await restore(a, backup, 4000);
+			await a.engine.sync();
+			await b.engine.sync();
+			expect((await b.repos.cards.get('c1'))?.back).toBe('hello');
+		});
+
+		it('keeps a card another device added that this one never received', async () => {
+			const { a, b } = await twoDevices();
+			const backup = await a.db.exportBytes();
+			b.setNow(3000);
+			await b.repos.cards.create({ front: 'gato', back: 'cat' }, 'c2');
+			await restore(a, backup, 4000);
+			await a.engine.sync();
+			await b.engine.sync();
+			await a.engine.sync();
+			expect(await a.repos.cards.count()).toBe(2);
+			expect(await snapshot(a)).toEqual(await snapshot(b));
+		});
+
+		it('a restore during a sync is uploaded by the next one', async () => {
+			const { drive, a, b } = await twoDevices();
+			const backup = await a.db.exportBytes();
+			a.setNow(3000);
+			await a.repos.cards.create({ front: 'gato', back: 'cat' }, 'c2');
+			drive.state.onBeforeUpdate = async () => {
+				drive.state.onBeforeUpdate = undefined;
+				await restore(a, backup, 4000);
+			};
+			await a.engine.sync();
+			expect(await a.engine.hasLocalChanges()).toBe(true);
+			await a.engine.sync();
+			await b.engine.sync();
+			expect(await b.repos.cards.count()).toBe(1);
+			expect(await snapshot(a)).toEqual(await snapshot(b));
+		});
 	});
 
 	describe('older schema in Drive', () => {

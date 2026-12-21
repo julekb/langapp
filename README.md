@@ -2,7 +2,7 @@
 
 Spanish flashcard PWA (FSRS reviews, SQLite in the browser, synced through Google Drive). Live at https://julekb.github.io/langapp/.
 
-Plans: [docs/plan-v2.md](docs/plan-v2.md) and [docs/mvp-task-plan.md](docs/mvp-task-plan.md).
+Plans: [docs/plan-v2.md](docs/plan-v2.md), [docs/refactor-plan.md](docs/refactor-plan.md) and [docs/mvp-task-plan.md](docs/mvp-task-plan.md).
 
 ## Run locally
 
@@ -79,7 +79,7 @@ Voice (`src/lib/speech/`): a mic button for one spoken message, spoken replies, 
 
 ## Storage
 
-The database lives in OPFS, with a copy in IndexedDB for when OPFS can't open (seen on iOS), and memory only as a last resort. On start the app asks for persistent storage (`navigator.storage.persist()`). Settings, Data shows where data is, whether the browser keeps it, and the last Drive backup. Today warns when the app runs from memory or Drive hasn't synced for 3 days. Every change is pushed to Drive about 8 seconds later (`src/lib/sync/after-change.ts`), so Drive stays a full backup. On iPhone, Today nudges you to Add to Home Screen, because Safari can clear the data of sites that are not installed and not opened for 7 days. Code: `src/lib/storage/`.
+The database lives in OPFS, with a copy in IndexedDB for when OPFS can't open (seen on iOS), and memory only as a last resort. On start the app asks for persistent storage (`navigator.storage.persist()`). Settings, Data shows where data is, whether the browser keeps it, and the last Drive backup. Today warns when the app runs from memory or Drive hasn't synced for 3 days. Every change is pushed to Drive about 8 seconds later (`src/lib/sync/after-change.ts`), so Drive stays a full backup. Restoring a backup file (Settings, Data) counts as an edit made now, so other devices follow at their next sync; the review history is kept, and so is anything another device added that this one never received. On iPhone, Today nudges you to Add to Home Screen, because Safari can clear the data of sites that are not installed and not opened for 7 days. Code: `src/lib/storage/`.
 
 ## Deploy
 
@@ -90,6 +90,7 @@ Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, unit tests, 
 - SvelteKit 3: config is in `vite.config.ts`; import app code with `#lib/...` (not `$lib`). Resolve links with `resolve()` from `$app/paths`.
 - Static SPA (`ssr = false`); `build/404.html` is a copy of the shell for GitHub Pages.
 - The service worker (`src/service-worker/`) precaches the build so the app opens offline.
+- Shared UI is in `src/lib/components/ui/` (each file starts with how to use it); colour names and shared classes are in `src/routes/layout.css`. Routes listed in `FULL_SCREEN` in `src/routes/+layout.svelte` have no tab bar.
 
 ## Local database (`src/lib/db/`)
 

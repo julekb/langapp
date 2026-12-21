@@ -1,5 +1,5 @@
 /**
- * Review session logic: load today's queue and save grades. No UI code here.
+ * Review session logic: today's queue (also counted by the Cards tab and Today) and grades. No UI code here.
  * Reads `newPerDay` and `retention` through `#lib/settings`.
  */
 import { createRepos, type Card, type CardState, type SqlRunner } from '#lib/db/index.js';
@@ -48,8 +48,11 @@ export async function loadConfig(db: SqlRunner): Promise<SessionConfig> {
 	return { newPerDay, retention };
 }
 
-/** Today's queue: learning, then review, then new cards up to the daily limit. */
-export async function loadSession(db: SqlRunner, now: number): Promise<ReviewItem[]> {
+/**
+ * Today's queue: learning, then review, then new cards up to the daily limit.
+ * A card without a state row is new.
+ */
+export async function todayQueue(db: SqlRunner, now: number): Promise<ReviewItem[]> {
 	const repos = createRepos(db);
 	const [cards, states, logs, config] = await Promise.all([
 		repos.cards.list(),
@@ -76,6 +79,9 @@ export async function loadSession(db: SqlRunner, now: number): Promise<ReviewIte
 	const cardById = new Map(cards.map((c) => [c.id, c]));
 	return queue.all.map((q) => ({ card: cardById.get(q.id)!, state: q.state }));
 }
+
+/** The name the Review and Today screens use. */
+export const loadSession = todayQueue;
 
 export function previewFor(item: ReviewItem, now: number, retention?: number): IntervalPreview[] {
 	return previewIntervals(item.state, now, { retention });

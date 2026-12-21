@@ -3,7 +3,8 @@ import { openTestDb, openTestDbFromBytes } from '../db/testing';
 import { createRepos } from '../db/repos';
 import { cardsToCsv, inspectBackup, isSqliteFile, restoreBackup } from './backup';
 import { detectDelimiter, parseDelimited, toCsv } from './csv';
-import { buildPreview, existingFronts, guessMapping, looksLikeHeader, saveImport } from './import';
+import { existingFronts } from '../cards/add';
+import { buildPreview, guessMapping, looksLikeHeader, saveImport } from './import';
 
 describe('parseDelimited', () => {
 	it('parses plain CSV', () => {
@@ -96,7 +97,7 @@ describe('import preview', () => {
 		expect(p.totalRows).toBe(4);
 	});
 
-	it('skips duplicates by trimmed front, sensitive to case and accents', () => {
+	it('skips duplicates ignoring case and extra spaces, keeping accents', () => {
 		const rows = [
 			['hola', 'a'],
 			[' hola ', 'b'],
@@ -110,8 +111,8 @@ describe('import preview', () => {
 			mapping: ['front', 'back'],
 			existingFronts: ['existe']
 		});
-		expect(p.cards.map((c) => c.front)).toEqual(['hola', 'Hola', 'esta', 'está']);
-		expect(p.duplicates).toBe(2);
+		expect(p.cards.map((c) => c.front)).toEqual(['hola', 'esta', 'está']);
+		expect(p.duplicates).toBe(3);
 	});
 
 	it('adds the import tag and splits a tags column', () => {
@@ -164,6 +165,21 @@ describe('saving an import', () => {
 		expect(await existingFronts(db)).toEqual([]);
 	});
 });
+
+const LOG = {
+	card_id: 'c',
+	rating: 3,
+	state: 1,
+	due: 1,
+	stability: 1,
+	difficulty: 1,
+	elapsed_days: 0,
+	last_elapsed_days: 0,
+	scheduled_days: 0,
+	learning_steps: 0,
+	reviewed_at: 1,
+	duration_ms: 0
+};
 
 describe('backup', () => {
 	it('exports cards as CSV that imports back to the same cards', async () => {
@@ -243,18 +259,43 @@ describe('backup', () => {
 		await tr.settings.set('new_per_day', 99);
 
 		expect(await inspectBackup(bytes, openTestDbFromBytes)).toEqual({ cards: 1, reviewLogs: 1 });
-		const summary = await restoreBackup(target, bytes, openTestDbFromBytes);
+		// Later than every date in both databases, so it is the stamp of each restored row.
+		const now = Date.now() + 60_000;
+		const summary = await restoreBackup(target, bytes, openTestDbFromBytes, { now });
 		expect(summary).toEqual({ cards: 1, reviewLogs: 1 });
 
 		const cards = await tr.cards.list();
-		expect(cards).toEqual([card]);
-		expect(await tr.cardState.get(card.id)).toEqual(await sr.cardState.get(card.id));
+		expect(cards).toEqual([{ ...card, updated_at: now }]);
+		expect(await tr.cardState.get(card.id)).toEqual({
+			...(await sr.cardState.get(card.id)),
+			updated_at: now
+		});
 		expect(await tr.reviewLogs.listByCard(card.id)).toEqual(
 			await sr.reviewLogs.listByCard(card.id)
 		);
 		expect(await tr.settings.get('new_per_day')).toBe(15);
 		// Device-local data is kept.
 		expect(await tr.meta.get('device_id')).toBe('my-device');
+	});
+
+	it('changes nothing when a row cannot be restored', async () => {
+		const target = await openTestDb();
+		const tr = createRepos(target);
+		await tr.cards.create({ front: 'keep', back: 'me' });
+		await tr.reviewLogs.append({ ...LOG, id: 'l1', device_id: 'd' });
+		const before = await target.all('SELECT * FROM cards');
+		const source = await openTestDb();
+		const sr = createRepos(source);
+		await sr.cards.create({ front: 'new', back: 'card' });
+		await sr.reviewLogs.append({ ...LOG, id: 'l2', device_id: 'd' });
+		// Review logs are restored last, after the cards were already replaced.
+		await target.exec(
+			"CREATE TRIGGER fail BEFORE INSERT ON review_logs BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+		);
+		await expect(
+			restoreBackup(target, await source.exportBytes(), openTestDbFromBytes)
+		).rejects.toThrow(/disk full/);
+		expect(await target.all('SELECT * FROM cards')).toEqual(before);
 	});
 
 	it('rejects files that are not SQLite and leaves data untouched', async () => {

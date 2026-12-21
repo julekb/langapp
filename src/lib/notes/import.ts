@@ -1,4 +1,4 @@
-/** Notes import: prompt building and duplicate detection (pure, no I/O). */
+/** Notes import: prompt building and class dates (pure, no I/O). */
 import type { JsonSchema } from '#lib/ai/index.js';
 
 export interface ImportedWord {
@@ -81,18 +81,6 @@ export function buildNotesImportSystem(opts: {
 
 export function buildNotesImportMessage(text: string): string {
 	return `Class notes:\n\n${text.trim()}`;
-}
-
-const norm = (s: string) => s.trim().toLowerCase();
-
-export interface DedupedWord extends ImportedWord {
-	duplicate: boolean;
-}
-
-/** Flags words whose front (trimmed, case-insensitive) is already a card. */
-export function dedupe(words: ImportedWord[], existingCards: { front: string }[]): DedupedWord[] {
-	const seen = new Set(existingCards.map((c) => norm(c.front)));
-	return words.map((w) => ({ ...w, duplicate: seen.has(norm(w.front)) }));
 }
 
 /** "2026-12-16" (from an `<input type="date">`) to local midnight epoch ms, or null. */

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { isMemoryOnly, openDbFromBytes, openMainDb } from '#lib/db/index.js';
+	import { exportDatabase, isMemoryOnly, openDbFromBytes, openMainDb } from '#lib/db/index.js';
 	import {
 		backupFileName,
 		cardsToCsv,
@@ -39,7 +39,7 @@
 
 	const exportDb = () =>
 		run(async () => {
-			const bytes = await (await openMainDb()).exportBytes();
+			const bytes = await exportDatabase();
 			downloadBytes(bytes, backupFileName('sqlite'), 'application/vnd.sqlite3');
 			status = 'Backup downloaded.';
 		});
@@ -102,8 +102,9 @@
 	<section>
 		<h2>Restore a backup</h2>
 		<p class="secondary">
-			Replaces everything on this device with the contents of a backup file. Download a backup first
-			if you want to keep what is here now.
+			Brings your cards, schedules, notes and conversations back to what the backup file holds. If
+			you sync with Google Drive, your other devices follow at their next sync. Download a backup
+			first if you want to keep what is here now.
 		</p>
 		<label class="button" class:disabled={working}>
 			Choose backup file
@@ -118,13 +119,14 @@
 		{#if pending}
 			<div class="confirm" role="alertdialog" aria-labelledby="confirm-title">
 				<p id="confirm-title">
-					<strong>Replace all data on this device?</strong>
+					<strong>Replace your data with this backup?</strong>
 				</p>
 				<p data-testid="confirm-summary">
 					{pending.name} has {pending.summary.cards}
 					{pending.summary.cards === 1 ? 'card' : 'cards'} and {pending.summary.reviewLogs}
-					{pending.summary.reviewLogs === 1 ? 'review' : 'reviews'}. Your current cards and reviews
-					will be removed.
+					{pending.summary.reviewLogs === 1 ? 'review' : 'reviews'}. Cards, notes and conversations
+					that are not in it will be removed, here and on your other devices when they sync. Your
+					review history is kept.
 				</p>
 				<button class="primary" disabled={working} onclick={confirmRestore}>Replace my data</button>
 				<button disabled={working} onclick={() => (pending = null)}>Cancel</button>
@@ -177,6 +179,6 @@
 		border-radius: 12px;
 	}
 	.error {
-		color: #b00020;
+		color: var(--danger);
 	}
 </style>

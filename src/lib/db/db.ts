@@ -40,7 +40,7 @@ export class Db implements SqlRunner {
 		return this.storage === 'memory';
 	}
 
-	/** Called after every write (run, exec, transaction). */
+	/** Called after every write (run, exec, a transaction that wrote something). */
 	onWrite: (() => void) | null = null;
 	private writeListeners = new Set<() => void>();
 
@@ -50,10 +50,14 @@ export class Db implements SqlRunner {
 		return () => this.writeListeners.delete(fn);
 	}
 
+	private notify() {
+		this.onWrite?.();
+		for (const fn of this.writeListeners) fn();
+	}
+
 	private wrote<T>(p: Promise<T>): Promise<T> {
 		return p.then((v) => {
-			this.onWrite?.();
-			for (const fn of this.writeListeners) fn();
+			this.notify();
 			return v;
 		});
 	}
@@ -76,30 +80,35 @@ export class Db implements SqlRunner {
 		return this.wrote(this.enqueue(() => this.backend.exec(sql)));
 	}
 
-	transaction<T>(fn: (tx: SqlRunner) => Promise<T>): Promise<T> {
-		return this.wrote(this.transactionInner(fn));
-	}
-
-	private transactionInner<T>(fn: (tx: SqlRunner) => Promise<T>): Promise<T> {
-		return this.enqueue(async () => {
+	async transaction<T>(fn: (tx: SqlRunner) => Promise<T>): Promise<T> {
+		let wrote = false;
+		const out = await this.enqueue(async () => {
 			const b = this.backend;
 			const tx: SqlRunner = {
 				all: (sql, params = []) => b.all(sql, params) as Promise<never>,
-				run: (sql, params = []) => b.run(sql, params),
-				exec: (sql) => b.exec(sql),
+				run: (sql, params = []) => {
+					wrote = true;
+					return b.run(sql, params);
+				},
+				exec: (sql) => {
+					wrote = true;
+					return b.exec(sql);
+				},
 				// Already inside a transaction: join it.
 				transaction: (inner) => inner(tx)
 			};
 			await b.exec('BEGIN IMMEDIATE');
 			try {
-				const out = await fn(tx);
+				const result = await fn(tx);
 				await b.exec('COMMIT');
-				return out;
+				return result;
 			} catch (e) {
 				await b.exec('ROLLBACK').catch(() => undefined);
 				throw e;
 			}
 		});
+		if (wrote) this.notify();
+		return out;
 	}
 
 	/** The whole database as a SQLite file. */

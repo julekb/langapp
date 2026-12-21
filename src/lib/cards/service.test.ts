@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Db } from '../db/db';
 import { createRepos, type Repos } from '../db/repos';
 import { openTestDb } from '../db/testing';
 import { writeSetting } from '../settings/index';
 
+let db: Db;
 let repos: Repos;
 vi.mock('#lib/db/index.js', async (orig) => ({
 	...(await orig<typeof import('#lib/db/index.js')>()),
-	getRepos: async () => repos
+	getRepos: async () => repos,
+	openMainDb: async () => db
 }));
 
 const { createCard, dueCount, formatDue, parseTags } = await import('./service');
+const { gradeItem, todayQueue } = await import('../review/session');
 
 const DAY = 86_400_000;
 const now = new Date(2026, 11, 18, 12).getTime();
@@ -36,7 +40,8 @@ describe('formatDue', () => {
 
 describe('dueCount', () => {
 	beforeEach(async () => {
-		repos = createRepos(await openTestDb());
+		db = await openTestDb();
+		repos = createRepos(db);
 		for (let i = 0; i < 5; i++) await createCard({ front: `f${i}`, back: `b${i}` }, now - DAY);
 	});
 
@@ -44,5 +49,24 @@ describe('dueCount', () => {
 		expect(await dueCount(now)).toBe(5);
 		await writeSetting(repos, 'newPerDay', 2);
 		expect(await dueCount(now)).toBe(2);
+	});
+
+	it('matches the review session, with a card without state and the daily new limit', async () => {
+		await repos.cards.create({ front: 'no state', back: 'x' });
+		const both = async () => {
+			const session = await todayQueue(db, now);
+			expect(await dueCount(now)).toBe(session.length);
+			return session;
+		};
+		expect(await both()).toHaveLength(6);
+
+		await writeSetting(repos, 'newPerDay', 3);
+		const [first] = await both();
+		await gradeItem(db, first, 4, now, 0);
+		// One of today's three new cards is used up.
+		expect(await both()).toHaveLength(2);
+
+		await writeSetting(repos, 'newPerDay', 20);
+		expect((await both()).map((i) => i.card.front)).toContain('no state');
 	});
 });

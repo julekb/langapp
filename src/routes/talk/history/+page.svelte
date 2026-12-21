@@ -128,6 +128,6 @@
 		color: var(--text-secondary);
 	}
 	.error {
-		color: #b3261e;
+		color: var(--danger);
 	}
 </style>
