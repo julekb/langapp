@@ -12,8 +12,11 @@
 		speakText,
 		unlockAudio,
 		wakeLock,
+		checkMic,
+		describeMicCheck,
 		type HandsFree,
 		type HandsFreeState,
+		type ListenFn,
 		type ListenHandle
 	} from '#lib/speech/index.js';
 	import { isIOS } from '#lib/platform/index.js';
@@ -51,6 +54,28 @@
 	/** The last reply read aloud to the end; hands-free reads any newer one first. */
 	let fullySpoken: string | null = null;
 	let destroyed = false;
+	/** No-speech results in a row; after a few, check that the mic sends sound at all. */
+	let deafCount = 0;
+	let micChecked = false;
+
+	/** iOS sessions are too fragile to share the mic with a level check. */
+	async function onNoSpeech() {
+		if (ios || micChecked || ++deafCount < 2) return;
+		micChecked = true;
+		const msg = describeMicCheck(await checkMic());
+		if (msg && !destroyed) note = msg;
+	}
+	/** Counts no-speech results of a listen, resets on words. */
+	function watchListen(fn: ListenFn): ListenFn {
+		return (onInterim) => {
+			const h = fn(onInterim);
+			void h?.done.then((out) => {
+				if (out.ok) deafCount = 0;
+				else if (out.error === 'no-speech') void onNoSpeech();
+			});
+			return h;
+		};
+	}
 
 	const handsFreeOn = $derived(hfState !== 'idle');
 	const statusLabel = $derived(
@@ -124,8 +149,16 @@
 			micHandle = null;
 			micListening = false;
 			interim = '';
-			if (out.ok) onHeard(out.text);
-			else note = describeSpeechError(out.error) ?? '';
+			if (out.ok) {
+				deafCount = 0;
+				onHeard(out.text);
+			} else {
+				note = describeSpeechError(out.error) ?? '';
+				if (out.error === 'no-speech') {
+					note = 'Did not hear anything. Try again, a bit closer to the mic.';
+					void onNoSpeech();
+				}
+			}
 		});
 	}
 
@@ -137,7 +170,7 @@
 		note = '';
 		interim = '';
 		const loop = createHandsFree({
-			listen: makeListen({ lang, silenceMs }),
+			listen: watchListen(makeListen({ lang, silenceMs })),
 			// iPhone only hears a listen started from a tap: one session per tap, no auto-restart.
 			listenOnTap: ios,
 			speak: async (text, signal) => {

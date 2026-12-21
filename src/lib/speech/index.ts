@@ -19,3 +19,4 @@ export {
 } from './hands-free';
 export { describeSpeechError } from './errors';
 export { audioSessionSupported, unlockAudio } from './audio-session';
+export { checkMic, describeMicCheck, type MicCheck } from './mic-check';

@@ -5,6 +5,7 @@
  * before listening keeps the mic working. Also unlocks audio from a tap.
  */
 import { log } from '../debug/log';
+import { isIOS } from '../platform/index';
 
 type SessionType = 'auto' | 'playback' | 'play-and-record';
 interface AudioSessionLike {
@@ -132,7 +133,8 @@ export function unlockAudio(): void {
 		log('warn', 'audio', `Web Audio unlock failed: ${String(e)}`);
 	}
 	try {
-		if (typeof Audio !== 'undefined' && typeof URL.createObjectURL === 'function') {
+		// Only iOS needs the silent clip; elsewhere it just races with pause() before listening.
+		if (isIOS() && typeof Audio !== 'undefined' && typeof URL.createObjectURL === 'function') {
 			if (!hold) {
 				hold = new Audio(silentWav());
 				hold.loop = true;

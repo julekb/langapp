@@ -25,6 +25,7 @@ interface RecLike {
 	onstart?: (() => void) | null;
 	onaudiostart?: (() => void) | null;
 	onspeechstart?: (() => void) | null;
+	onsoundstart?: (() => void) | null;
 	onspeechend?: (() => void) | null;
 	start(): void;
 	stop(): void;
@@ -132,9 +133,14 @@ function listenSimple(opts: ListenOpts, Ctor: Ctor): ListenHandle {
 	rec.continuous = false;
 	rec.interimResults = true;
 	rec.maxAlternatives = 1;
+	// Shows in the log whether the mic delivered audio and sound at all.
+	rec.onaudiostart = () => say('info', 'audio started');
+	rec.onsoundstart = () => say('info', 'sound started');
+	rec.onspeechstart = () => say('info', 'speech started');
 	rec.onresult = (e) => {
 		const r = textOf(e, 0);
 		if (!r.text) return;
+		if (!text) say('info', 'first words heard');
 		text = r.text;
 		opts.onInterim?.(text);
 		arm(silenceMs, `silence ${silenceMs}ms`);
