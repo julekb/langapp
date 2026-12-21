@@ -1,9 +1,9 @@
 /** Card operations for the Cards tab: they combine the card and scheduling repositories. */
 import { getRepos, type Card, type CardInput, type CardState } from '#lib/db/index.js';
+import { readSettings } from '#lib/settings/index.js';
 import {
 	buildQueue,
 	createInitialState,
-	DEFAULT_NEW_PER_DAY,
 	endOfLocalDay,
 	startOfLocalDay,
 	type SrsCardState
@@ -79,11 +79,11 @@ function toSrs(s: CardState): SrsCardState {
 
 /** Cards in today's review queue (due learning and review cards plus new cards up to the daily limit). */
 export async function dueCount(now = Date.now()): Promise<number> {
-	const { cardState, reviewLogs, settings } = await getRepos();
-	const [states, logs, newPerDay] = await Promise.all([
-		cardState.listAll(),
-		reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
-		settings.get<number>('new_per_day', DEFAULT_NEW_PER_DAY)
+	const repos = await getRepos();
+	const [states, logs, { newPerDay }] = await Promise.all([
+		repos.cardState.listAll(),
+		repos.reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
+		readSettings(repos)
 	]);
 	const queue = buildQueue(
 		states.map((s) => ({ id: s.card_id, state: toSrs(s) })),
