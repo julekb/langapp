@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { isMemoryOnly, openDbFromBytes, openMainDb } from '#lib/db/index.js';
+	import { exportDatabase, isMemoryOnly, openDbFromBytes, openMainDb } from '#lib/db/index.js';
 	import {
 		backupFileName,
 		cardsToCsv,
@@ -39,7 +39,7 @@
 
 	const exportDb = () =>
 		run(async () => {
-			const bytes = await (await openMainDb()).exportBytes();
+			const bytes = await exportDatabase();
 			downloadBytes(bytes, backupFileName('sqlite'), 'application/vnd.sqlite3');
 			status = 'Backup downloaded.';
 		});

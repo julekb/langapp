@@ -240,6 +240,6 @@
 		opacity: 0.5;
 	}
 	.error {
-		color: #b3261e;
+		color: var(--danger);
 	}
 </style>

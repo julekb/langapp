@@ -425,7 +425,7 @@
 		font-size: 17px;
 	}
 	.miss {
-		color: #c0392b;
+		color: var(--danger);
 		text-decoration: underline;
 	}
 	.small {

@@ -147,7 +147,7 @@
 		padding: 10px 12px;
 	}
 	[role='alert'] {
-		color: #c0392b;
+		color: var(--danger);
 		margin: 0;
 	}
 </style>

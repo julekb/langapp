@@ -4,7 +4,8 @@
  *   const { cards, settings } = await getRepos();
  *   await cards.create({ front: 'hola', back: 'hello' });
  */
-import { openMainDb } from './client';
+import { openDbFromBytes, openMainDb } from './client';
+import { withoutLocalMeta } from './share';
 import { createRepos, type Repos } from './repos';
 
 export * from './types';
@@ -35,9 +36,9 @@ export async function isMemoryOnly(): Promise<boolean> {
 	return (await openMainDb()).isMemoryOnly;
 }
 
-/** The whole database as a SQLite file (backup, sync). */
+/** All user data as a SQLite file (backup, sync), without this device's own values and keys. */
 export async function exportDatabase(): Promise<Uint8Array> {
-	return (await openMainDb()).exportBytes();
+	return withoutLocalMeta(await (await openMainDb()).exportBytes(), openDbFromBytes);
 }
 
 /** Resolves with this device's id. */

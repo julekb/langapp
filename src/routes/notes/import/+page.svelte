@@ -310,6 +310,6 @@
 		cursor: default;
 	}
 	.error {
-		color: #b00020;
+		color: var(--danger);
 	}
 </style>
