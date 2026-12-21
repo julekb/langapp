@@ -1,8 +1,7 @@
 import type { SqlRunner } from '../db/db';
-import { DATA_TABLES } from '../db/tables';
+import { DATA_TABLES, upsertRow } from '../db/tables';
 
 type Row = Record<string, unknown>;
-type Value = string | number | null;
 
 export interface MergeSummary {
 	/** Rows added or replaced in the local database. */
@@ -37,19 +36,14 @@ export async function mergeInto(local: SqlRunner, remote: SqlRunner): Promise<Me
 		remoteRows.set(table, await remote.all<Row>(`SELECT * FROM ${table}`));
 	}
 	await local.transaction(async (tx) => {
-		for (const { table, key, appendOnly } of DATA_TABLES) {
+		for (const spec of DATA_TABLES) {
+			const { table, key, appendOnly } = spec;
 			const mine = new Map<unknown, Row>();
 			for (const row of await tx.all<Row>(`SELECT * FROM ${table}`)) mine.set(row[key], row);
 			for (const row of remoteRows.get(table)!) {
 				const existing = mine.get(row[key]);
 				if (existing && (appendOnly || !remoteWins(existing, row))) continue;
-				const cols = Object.keys(row);
-				const updates = cols.filter((c) => c !== key).map((c) => `${c} = excluded.${c}`);
-				await tx.run(
-					`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
-					 ON CONFLICT(${key}) DO UPDATE SET ${updates.join(', ')}`,
-					cols.map((c) => row[c] as Value)
-				);
+				await upsertRow(tx, spec, row);
 				changed++;
 			}
 		}

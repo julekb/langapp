@@ -1,3 +1,5 @@
+import type { SqlRunner } from './db';
+
 export interface TableSpec {
 	table: string;
 	/** Primary key: rows are matched by it across devices. */
@@ -21,3 +23,18 @@ export const DATA_TABLES: TableSpec[] = [
 	{ table: 'conversation_messages', key: 'id' },
 	{ table: 'review_logs', key: 'id', appendOnly: true }
 ];
+
+/** Add a row as it is, or replace the one with the same key. */
+export async function upsertRow(
+	tx: SqlRunner,
+	{ table, key }: TableSpec,
+	row: Record<string, unknown>
+): Promise<void> {
+	const cols = Object.keys(row);
+	const updates = cols.filter((c) => c !== key).map((c) => `${c} = excluded.${c}`);
+	await tx.run(
+		`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
+		 ON CONFLICT(${key}) DO UPDATE SET ${updates.join(', ')}`,
+		cols.map((c) => row[c] as string | number | null)
+	);
+}

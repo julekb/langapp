@@ -1,6 +1,6 @@
 import type { SqlRunner } from '../db/db';
 import type { Db } from '../db/db';
-import { DATA_TABLES } from '../db/tables';
+import { DATA_TABLES, upsertRow } from '../db/tables';
 import { toCsv } from './csv';
 import { IMPORT_FIELDS } from './import';
 
@@ -64,31 +64,52 @@ export async function inspectBackup(
 	}
 }
 
+type Row = Record<string, unknown>;
+
 /**
- * Replace the data in `target` with the data in a backup file, in one
- * transaction (on failure nothing changes). `local_meta` (device id, sync
- * state) is kept. The backup is migrated to the current schema first.
+ * Bring `target` back to the contents of a backup file, in one transaction (on
+ * failure nothing changes). `local_meta` (device id, sync state) is kept. The
+ * backup is migrated to the current schema first.
+ *
+ * It counts as an edit made now, so the restored rows win over older ones when
+ * other devices sync. Rows that are not in the backup are soft deleted; tables
+ * that cannot soft delete keep them. Review logs are only ever added.
  */
 export async function restoreBackup(
 	target: SqlRunner,
 	bytes: Uint8Array,
-	open: OpenFromBytes
+	open: OpenFromBytes,
+	{ now = Date.now() }: { now?: number } = {}
 ): Promise<BackupSummary> {
+	// Later than the versions we know of, even if they come from a clock that is ahead.
+	const stamp = (...known: (Row | undefined)[]) =>
+		Math.max(now, ...known.map((row) => (row ? Number(row.updated_at) + 1 : 0)));
+
 	const backup = await openBackup(bytes, open);
 	try {
-		const data = new Map<string, Record<string, unknown>[]>();
+		const data = new Map<string, Row[]>();
 		for (const { table } of DATA_TABLES) {
 			data.set(table, await backup.all(`SELECT * FROM ${table}`));
 		}
 		await target.transaction(async (tx) => {
-			for (const { table } of DATA_TABLES) {
-				await tx.run(`DELETE FROM ${table}`);
+			for (const spec of DATA_TABLES) {
+				const { table, key, appendOnly } = spec;
+				const present = new Map<unknown, Row>();
+				for (const row of await tx.all<Row>(`SELECT * FROM ${table}`)) present.set(row[key], row);
 				for (const row of data.get(table)!) {
-					const cols = Object.keys(row);
-					await tx.run(
-						`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
-						cols.map((c) => row[c] as string | number | null)
-					);
+					const existing = present.get(row[key]);
+					present.delete(row[key]);
+					if (!appendOnly) {
+						await upsertRow(tx, spec, { ...row, updated_at: stamp(row, existing) });
+					} else if (!existing) {
+						await upsertRow(tx, spec, row);
+					}
+				}
+				// What is left is not in the backup.
+				for (const row of present.values()) {
+					if (row.deleted_at !== null) continue; // no such column, or already deleted
+					const t = stamp(row);
+					await upsertRow(tx, spec, { ...row, deleted_at: t, updated_at: t });
 				}
 			}
 		});
