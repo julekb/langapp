@@ -88,3 +88,77 @@ test('Say it is hidden when recognition is missing', async ({ page }) => {
 	await expect(page.getByTestId('front')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Say it' })).toHaveCount(0);
 });
+
+async function seedReview(page: import('@playwright/test').Page) {
+	await page.goto('/dev/review');
+	await page.getByRole('button', { name: 'Seed 3 cards' }).click();
+	await expect(page.getByTestId('summary')).toContainText('"cards":3');
+}
+
+test('the first card does not wait for voices, Listen is added when one arrives', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		const times: { asked?: number; shown?: number } = {};
+		let voices: unknown[] = [];
+		let changed = () => {};
+		Object.assign(window, {
+			__times: times,
+			__loadVoice: () => {
+				voices = [{ lang: 'es-ES', name: 'Fake', localService: true }];
+				changed();
+			}
+		});
+		Object.defineProperty(window, 'speechSynthesis', {
+			configurable: true,
+			value: {
+				// First asked for right after the queue is loaded.
+				getVoices() {
+					times.asked ??= performance.now();
+					return voices;
+				},
+				addEventListener(_: string, fn: () => void) {
+					changed = fn;
+				},
+				removeEventListener() {},
+				cancel() {}
+			}
+		});
+		new MutationObserver(() => {
+			if (document.querySelector('[data-testid="front"]')) times.shown ??= performance.now();
+		}).observe(document, { childList: true, subtree: true });
+	});
+	await seedReview(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+	await expect(page.getByRole('button', { name: 'Listen' })).toHaveCount(0);
+	const wait = await page.evaluate(() => {
+		const t = (window as never as { __times: { asked: number; shown: number } }).__times;
+		return t.shown - t.asked;
+	});
+	expect(wait).toBeLessThan(500);
+
+	await page.evaluate(() => (window as never as { __loadVoice(): void }).__loadVoice());
+	await expect(page.getByRole('button', { name: 'Listen' })).toBeVisible();
+});
+
+test('a voice error does not break the review', async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'speechSynthesis', {
+			configurable: true,
+			value: {
+				getVoices() {
+					throw new Error('no voices');
+				},
+				cancel() {}
+			}
+		});
+	});
+	await seedReview(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+	await page.getByRole('button', { name: 'Show answer' }).click();
+	await page.getByRole('button', { name: /Easy/ }).click();
+	await expect(page.getByTestId('progress')).toHaveText('2 of 3');
+	await expect(page.getByRole('button', { name: 'Listen' })).toHaveCount(0);
+});

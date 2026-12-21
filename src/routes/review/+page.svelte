@@ -13,6 +13,7 @@
 	} from '#lib/review/session.js';
 	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
+	import { logWarn } from '#lib/debug/log.js';
 	import { readSettings } from '#lib/settings/index.js';
 	import {
 		compareSpeech,
@@ -78,7 +79,11 @@
 			showCurrent();
 			lang = (await readSettings(createRepos(db))).language;
 			canSay = recognitionSupported();
-			voice = await findVoice(lang);
+			// Not awaited: voices can load late. The card shows now, Listen is added when one is found.
+			findVoice(lang).then(
+				(v) => (voice = v),
+				(e) => logWarn('speech', `No voice for Listen: ${e}`)
+			);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
