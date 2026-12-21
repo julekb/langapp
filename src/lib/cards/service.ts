@@ -9,6 +9,8 @@ export interface CardRowData {
 	/** Epoch ms when the card is next due, or null when it has no state. */
 	due: number | null;
 	isNew: boolean;
+	/** Reviewed before and due now: the same rule as the due cards of the review queue. */
+	isDue: boolean;
 }
 
 /**
@@ -46,7 +48,11 @@ export async function restoreCard(id: string): Promise<void> {
 	await cards.restore(id);
 }
 
-export async function listCardRows(search: string, tag: string): Promise<CardRowData[]> {
+export async function listCardRows(
+	search: string,
+	tag: string,
+	now = Date.now()
+): Promise<CardRowData[]> {
 	const { cards, cardState } = await getRepos();
 	const [list, states] = await Promise.all([
 		cards.list({ search: search || undefined, tag: tag || undefined }),
@@ -55,8 +61,15 @@ export async function listCardRows(search: string, tag: string): Promise<CardRow
 	const byId = new Map(states.map((s) => [s.card_id, s]));
 	return list.map((card) => {
 		const s = byId.get(card.id);
-		return { card, due: s ? s.due : null, isNew: !s || s.state === 0 };
+		const isNew = !s || s.state === 0;
+		return { card, due: s ? s.due : null, isNew, isDue: !isNew && s.due <= now };
 	});
+}
+
+/** How many cards there are, ignoring search and filters. */
+export async function countCards(): Promise<number> {
+	const { cards } = await getRepos();
+	return (await cards.list()).length;
 }
 
 export async function listTags(): Promise<string[]> {

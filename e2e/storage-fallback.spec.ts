@@ -3,12 +3,15 @@ import { expect, test, type Page } from '@playwright/test';
 async function addCard(page: Page, front: string, back: string) {
 	await page.goto('/cards');
 	// Opening the database can wait for another tab's lock for a few seconds.
-	await expect(page.getByTestId('review-button')).toBeVisible({ timeout: 20_000 });
-	await page.getByRole('link', { name: 'Add card' }).click();
+	await expect(page.getByRole('list').or(page.getByText(/No cards yet/))).toBeVisible({
+		timeout: 20_000
+	});
+	await page.getByRole('button', { name: 'Add words' }).click();
+	await page.getByRole('link', { name: /New card/ }).click();
 	await page.getByLabel('Front').fill(front);
 	await page.getByLabel('Back').fill(back);
 	await page.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByRole('link', { name: new RegExp(front) })).toBeVisible({
+	await expect(page.getByRole('button', { name: new RegExp(front) })).toBeVisible({
 		timeout: 20_000
 	});
 }
@@ -28,7 +31,7 @@ test('falls back to the IndexedDB copy when OPFS is locked, then merges back', a
 	const second = await context.newPage();
 	await second.goto('/cards');
 	// It first waits for the other tab's lock (a few seconds), then falls back.
-	await expect(second.getByRole('link', { name: /el perro/ })).toBeVisible({ timeout: 20_000 });
+	await expect(second.getByRole('button', { name: /el perro/ })).toBeVisible({ timeout: 20_000 });
 	await expect.poll(() => log(second), { timeout: 10_000 }).toContain('using the IndexedDB copy');
 	await addCard(second, 'el gato', 'the cat');
 	await second.waitForTimeout(2500);
@@ -37,8 +40,8 @@ test('falls back to the IndexedDB copy when OPFS is locked, then merges back', a
 	await first.close();
 	await second.reload();
 	await second.goto('/cards');
-	await expect(second.getByRole('link', { name: /el gato/ })).toBeVisible();
-	await expect(second.getByRole('link', { name: /el perro/ })).toBeVisible();
+	await expect(second.getByRole('button', { name: /el gato/ })).toBeVisible();
+	await expect(second.getByRole('button', { name: /el perro/ })).toBeVisible();
 	await expect
 		.poll(() => log(second), { timeout: 10_000 })
 		.toContain('saved while OPFS was unavailable');

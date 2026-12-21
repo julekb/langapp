@@ -2,6 +2,7 @@
 import { getAiProvider, type AiMessage } from '#lib/ai/index.js';
 import { getRepos, type Conversation, type ConversationMessage } from '#lib/db/index.js';
 import { formatClassDate } from '#lib/notes/index.js';
+import { todayQueueFrom } from '#lib/review/session.js';
 import { readSettings } from '#lib/settings/index.js';
 import { loadCheckinMaterial } from './checkin.js';
 import {
@@ -13,7 +14,8 @@ import {
 	type TopicMaterial
 } from './prompts.js';
 
-const MAX_WORDS = 20;
+/** The most words one conversation works in. */
+export const MAX_WORDS = 20;
 export const NOTE_REF_PREFIX = 'note:';
 
 export interface TopicChoice {
@@ -25,13 +27,10 @@ export interface TopicChoice {
 type Repos = Awaited<ReturnType<typeof getRepos>>;
 type Word = { front: string; back: string };
 
-/** Cards due now. */
+/** The first words of today's review queue, the one Today and Talk count. */
 async function dueWords(repos: Repos, now: number): Promise<Word[]> {
-	const states = await repos.cardState.listDue(now);
-	const found = await Promise.all(
-		states.slice(0, MAX_WORDS).map((s) => repos.cards.get(s.card_id))
-	);
-	return found.filter((c) => c && !c.deleted_at).map((c) => ({ front: c!.front, back: c!.back }));
+	const queue = await todayQueueFrom(repos, now);
+	return queue.slice(0, MAX_WORDS).map(({ card }) => ({ front: card.front, back: card.back }));
 }
 
 async function noteWords(repos: Repos, noteId: string): Promise<{ words: Word[]; label: string }> {

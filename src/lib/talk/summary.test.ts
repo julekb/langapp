@@ -42,6 +42,10 @@ describe('finishAndSummarize', () => {
 		const conv = await repos.conversations.create({ topic_kind: 'custom', title: 'T' });
 		await repos.conversations.appendMessage(conv.id, { role: 'assistant', content: 'Hola' });
 		await repos.conversations.appendMessage(conv.id, { role: 'user', content: 'Soy cansado' });
+		await repos.conversations.appendMessage(conv.id, {
+			role: 'assistant',
+			content: '[[Soy cansado => Estoy cansado]]\n¿Por qué?'
+		});
 		const seen: { task: string; content: string }[] = [];
 		const ai: AiProvider = {
 			async complete(o) {
@@ -54,7 +58,8 @@ describe('finishAndSummarize', () => {
 		const out = await summary.finishAndSummarize(conv.id);
 		setAiProviderForTests(null);
 		expect(seen[0].task).toBe('conversationSummary');
-		expect(seen[0].content).toContain('Learner: Soy cansado');
+		expect(seen[0].content).toContain('Learner: Soy cansado\nTutor: ¿Por qué?');
+		expect(seen[0].content).not.toMatch(/\[\[|=>/);
 		expect(out.mistakes).toHaveLength(1);
 		const saved = await repos.conversations.get(conv.id);
 		expect(summary.readSummary(saved?.summary)).toEqual(out);

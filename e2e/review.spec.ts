@@ -198,7 +198,8 @@ async function fakeWebkitMic(page: import('@playwright/test').Page) {
 		});
 	});
 	await seedReview(page);
-	await page.goto('/review');
+	await page.goto('/');
+	await page.locator('a[href$="/review"]').first().click();
 	await expect(page.getByTestId('front')).toHaveText('palabra 1');
 }
 
@@ -246,7 +247,115 @@ test('leaving the card or the page stops Say it listening', async ({ page }) => 
 	await expect.poll(async () => (await mic(page)).aborts).toBe(1);
 
 	await page.getByRole('button', { name: 'Say it' }).click();
-	await page.getByRole('link', { name: 'Today' }).click();
+	// No tab bar on Review: Close goes back.
+	await page.getByRole('button', { name: 'Close review' }).click();
 	await expect(page).toHaveURL(/\/$/);
 	await expect.poll(async () => (await mic(page)).aborts).toBe(2);
+});
+
+/** The stored counts, read on the test data page. */
+async function expectStored(page: import('@playwright/test').Page, logs: number, reps: number) {
+	await page.goto('/dev/review');
+	await expect(page.getByTestId('summary')).toContainText(`"logs":${logs},"reviewed":${reps}`);
+}
+
+test('Review has no tab bar, and Undo takes grades back one by one', async ({ page }) => {
+	await seedReview(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
+	const undo = page.getByRole('button', { name: 'Undo' });
+	const bar = page.getByRole('progressbar', { name: 'Review progress' });
+	await expect(undo).toBeDisabled();
+
+	await page.keyboard.press('Space');
+	await page.keyboard.press('4');
+	await expect(page.getByTestId('progress')).toHaveText('2 of 3');
+	// Again: the card stays in the session, at the end.
+	await page.keyboard.press('Space');
+	await page.keyboard.press('1');
+	await expect(page.getByTestId('front')).toHaveText('palabra 3');
+	await expect(bar).toHaveAttribute('aria-valuenow', '1');
+
+	// The card comes back with its answer shown.
+	await undo.click();
+	await expect(page.getByTestId('front')).toHaveText('palabra 2');
+	await expect(page.getByTestId('back')).toHaveText('word 2');
+	await expect(page.getByTestId('progress')).toHaveText('2 of 3');
+	await page.keyboard.press('u');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+	await expect(page.getByTestId('back')).toHaveText('word 1');
+	await expect(page.getByTestId('progress')).toHaveText('1 of 3');
+	await expect(bar).toHaveAttribute('aria-valuenow', '0');
+	await expect(bar).toHaveAttribute('aria-valuemax', '3');
+	await expect(undo).toBeDisabled();
+
+	// The queue is as it was: each card once, in order.
+	for (const n of [1, 2, 3]) {
+		await expect(page.getByTestId('front')).toHaveText(`palabra ${n}`);
+		if (n > 1) await page.keyboard.press('Space');
+		await page.keyboard.press('4');
+	}
+	await expect(page.getByTestId('reviewed-count')).toHaveText('3');
+	await expectStored(page, 3, 3);
+});
+
+test('Undo from the end screen brings the last card back', async ({ page }) => {
+	await seedReview(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+	for (let i = 1; i <= 3; i++) {
+		await expect(page.getByTestId('progress')).toHaveText(`${i} of 3`);
+		await page.keyboard.press('Space');
+		await page.keyboard.press('4');
+	}
+	await expect(page.getByTestId('finished')).toBeVisible();
+
+	await page.getByRole('button', { name: 'Undo' }).click();
+	await expect(page.getByTestId('finished')).toHaveCount(0);
+	await expect(page.getByTestId('front')).toHaveText('palabra 3');
+	await expect(page.getByTestId('back')).toHaveText('word 3');
+	await expect(page.getByTestId('progress')).toHaveText('3 of 3');
+	await expectStored(page, 2, 2);
+});
+
+test('Edit card changes the card on screen and keeps the place', async ({ page }) => {
+	await seedReview(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+	await page.keyboard.press('Space');
+	await page.keyboard.press('4');
+	await expect(page.getByTestId('front')).toHaveText('palabra 2');
+	await expect(page.getByRole('button', { name: 'Edit card' })).toHaveCount(0);
+	await page.keyboard.press('Space');
+
+	await page.getByRole('button', { name: 'Edit card' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Edit card' });
+	await expect(sheet.getByLabel('Front')).toHaveValue('palabra 2');
+	// Keys type into the fields; they neither grade nor undo.
+	await sheet.getByLabel('Back').press('4');
+	await sheet.getByRole('button', { name: 'Close' }).focus();
+	await page.keyboard.press('u');
+	await page.keyboard.press('3');
+	await expect(page.getByTestId('progress')).toHaveText('2 of 3');
+
+	await sheet.getByLabel('Front').fill('');
+	await sheet.getByRole('button', { name: 'Save and go on' }).click();
+	await expect(sheet.getByRole('alert')).toHaveText('Front and back are required.');
+
+	await sheet.getByLabel('Front').fill('la cuenta');
+	await sheet.getByLabel('Back').fill('the bill');
+	await sheet.getByLabel('Example').fill('¿Nos trae la cuenta, por favor?');
+	await sheet.getByRole('button', { name: 'Save and go on' }).click();
+	await expect(sheet).toBeHidden();
+	await expect(page.getByTestId('front')).toHaveText('la cuenta');
+	await expect(page.getByTestId('back')).toHaveText('the bill');
+	await expect(page.getByTestId('example')).toHaveText('¿Nos trae la cuenta, por favor?');
+	await expect(page.getByTestId('example').locator('strong')).toHaveText('cuenta');
+	await expect(page.getByTestId('progress')).toHaveText('2 of 3');
+	await expectStored(page, 1, 1);
+
+	// Saved, not only shown.
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('la cuenta');
 });

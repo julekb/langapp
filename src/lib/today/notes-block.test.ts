@@ -27,13 +27,12 @@ describe('noteBlock', () => {
 		expect(noteBlock(null, [])).toBeNull();
 	});
 
-	it('gives the title and one entry per topic', () => {
+	it('gives one entry per topic', () => {
 		const block = noteBlock(note('Clase del 16 de diciembre'), [
 			topic('t1', 'Ser vs estar'),
 			topic('t 2', 'Subjuntivo')
 		]);
 		expect(block).toEqual({
-			title: 'Clase del 16 de diciembre',
 			topics: [
 				{ id: 't1', name: 'Ser vs estar' },
 				{ id: 't 2', name: 'Subjuntivo' }
@@ -41,12 +40,8 @@ describe('noteBlock', () => {
 		});
 	});
 
-	it('keeps the block with an empty topic list when the note has no topics', () => {
+	it('keeps an empty topic list when the note has no topics', () => {
 		expect(noteBlock(note('Hola'), [])?.topics).toEqual([]);
-	});
-
-	it('falls back to a placeholder for a blank title', () => {
-		expect(noteBlock(note('   '), [])?.title).toBe('Untitled note');
 	});
 });
 

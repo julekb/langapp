@@ -2,79 +2,114 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import type { Topic } from '#lib/db/index.js';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Notice from '#lib/components/ui/Notice.svelte';
+	import Row from '#lib/components/ui/Row.svelte';
+	import Sheet from '#lib/components/ui/Sheet.svelte';
+	import { getRepos, openMainDb, type Topic } from '#lib/db/index.js';
 	import { listNoteRows, type NoteRow } from '#lib/notes/index.js';
-	import { getRepos } from '#lib/db/index.js';
+	import { todayQueue } from '#lib/review/session.js';
+	import { startOfLocalDay } from '#lib/srs/index.js';
 	import {
+		MAX_WORDS,
 		NOTE_REF_PREFIX,
 		describeTalkError,
+		latestOpenConversation,
 		startConversation,
+		type OpenConversation,
+		type TalkErrorInfo,
 		type TopicChoice
 	} from '#lib/talk/index.js';
 
 	let topics = $state<Topic[]>([]);
+	/** Newest first, so the first one is the last class. */
 	let notes = $state<NoteRow[]>([]);
 	let dueCount = $state(0);
-	let loaded = $state(false);
-	let noteId = $state('');
-	let topicId = $state('');
+	let open = $state<OpenConversation | null>(null);
+	let ready = $state(false);
 	let custom = $state('');
+	let field: HTMLInputElement | undefined = $state();
 	let busy = $state(false);
-	let error = $state('');
-	let errorSettings = $state(false);
+	let error = $state<TalkErrorInfo | null>(null);
+	let sheet = $state<'grammar' | 'class' | null>(null);
 
-	/** `?topic=<id>` preselects a grammar topic; `?kind=checkin` starts a check-in. */
+	/** `?topic=<id>` opens the grammar sheet with that topic first; `?kind=checkin` starts a check-in. */
 	const requestedTopic = $derived(page.url.searchParams.get('topic'));
 	const requestedKind = $derived(page.url.searchParams.get('kind'));
 	let autoStarted = false;
 
+	const sheetTopics = $derived(
+		[...topics].sort((a, b) => Number(b.id === requestedTopic) - Number(a.id === requestedTopic))
+	);
+
+	const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+	const oldDateFormat = new Intl.DateTimeFormat('en-GB', {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric'
+	});
+
+	function when(time: number): string {
+		const now = Date.now();
+		// Rounded, because a day with a clock change is not 24 hours long.
+		const days = Math.round((startOfLocalDay(now) - startOfLocalDay(time)) / 86_400_000);
+		if (days <= 0) return 'Today';
+		if (days === 1) return 'Yesterday';
+		const sameYear = new Date(time).getFullYear() === new Date(now).getFullYear();
+		return (sameYear ? dateFormat : oldDateFormat).format(time);
+	}
+
 	/**
 	 * `replace` swaps this history entry for the chat, so Back skips the auto-start address.
-	 * Only the automatic check-in from Today uses it; a button here keeps normal history.
+	 * Used when a link from Today opened this page; a button here keeps normal history.
 	 */
 	async function start(choice: TopicChoice, replace = false) {
 		if (busy) return;
 		busy = true;
-		error = '';
-		errorSettings = false;
+		error = null;
+		sheet = null;
 		try {
 			const conv = await startConversation(choice);
 			await goto(`${resolve('/talk/chat')}?id=${encodeURIComponent(conv.id)}`, {
 				replaceState: replace
 			});
 		} catch (e) {
-			const info = describeTalkError(e);
-			error = info.message;
-			errorSettings = info.settings;
+			error = describeTalkError(e);
 		} finally {
 			busy = false;
 		}
+	}
+
+	function submit(e: SubmitEvent) {
+		e.preventDefault();
+		if (custom.trim()) start({ kind: 'custom', ref: custom });
+		else field?.focus();
 	}
 
 	$effect(() => {
 		(async () => {
 			try {
 				const repos = await getRepos();
-				const [t, n, due] = await Promise.all([
+				const [t, n, queue, last] = await Promise.all([
 					repos.topics.list(),
 					listNoteRows(),
-					repos.cardState.listDue(Date.now())
+					openMainDb().then((db) => todayQueue(db, Date.now())),
+					latestOpenConversation()
 				]);
 				topics = t;
 				notes = n;
-				dueCount = due.length;
-				noteId = n[0]?.note.id ?? '';
-				topicId = t.some((x) => x.id === requestedTopic) ? requestedTopic! : (t[0]?.id ?? '');
+				dueCount = queue.length;
+				open = last;
+				ready = true;
+				if (t.some((x) => x.id === requestedTopic)) sheet = 'grammar';
 			} catch (e) {
-				error = describeTalkError(e).message;
-			} finally {
-				loaded = true;
+				error = describeTalkError(e);
 			}
 		})();
 	});
 
 	$effect(() => {
-		if (loaded && requestedKind === 'checkin' && !autoStarted) {
+		if (requestedKind === 'checkin' && !autoStarted) {
 			autoStarted = true;
 			start({ kind: 'checkin' }, true);
 		}
@@ -84,162 +119,174 @@
 <div class="page">
 	<div class="head">
 		<h1 class="large-title">Talk</h1>
-		<a class="link" href={resolve('/talk/history')}>History</a>
+		<a class="history" href={resolve('/talk/history')}>History</a>
 	</div>
-	<p class="secondary">Pick what to talk about. The tutor starts the conversation.</p>
 
 	{#if error}
-		<p class="error" role="alert" data-testid="error">
-			{error}
-			{#if errorSettings}
-				<a href={resolve('/settings')}>Open Settings</a>
-			{/if}
-		</p>
+		<Notice kind="error" data-testid="error">
+			{error.message}
+			{#if error.settings}<a href={resolve('/settings')}>Open Settings</a>{/if}
+		</Notice>
 	{/if}
 
-	<section>
-		<h2>Vocab</h2>
-		<button
-			type="button"
-			class="option"
-			disabled={busy || dueCount === 0}
-			onclick={() => start({ kind: 'vocab' })}
-		>
-			Due words
+	<form class="own" onsubmit={submit}>
+		<input
+			class="input"
+			bind:this={field}
+			bind:value={custom}
+			aria-label="What do you want to talk about?"
+			placeholder="What do you want to talk about?"
+			autocomplete="off"
+			enterkeyhint="go"
+		/>
+		<button type="submit" class="go" aria-label="Start" disabled={busy}>
+			<Icon name="send" />
 		</button>
-		{#if loaded && dueCount === 0}<p class="hint secondary">No cards are due.</p>{/if}
-		{#if notes.length}
-			<div class="row">
-				<select bind:value={noteId} aria-label="Class">
-					{#each notes as { note } (note.id)}
-						<option value={note.id}>{note.title}</option>
-					{/each}
-				</select>
-				<button
-					type="button"
-					disabled={busy || !noteId}
-					onclick={() => start({ kind: 'vocab', ref: NOTE_REF_PREFIX + noteId })}
-				>
-					Words from class
-				</button>
-			</div>
-		{/if}
-	</section>
+	</form>
 
-	<section>
-		<h2>Grammar</h2>
-		{#if topics.length}
-			<div class="row">
-				<select bind:value={topicId} aria-label="Grammar topic">
-					{#each topics as t (t.id)}
-						<option value={t.id}>{t.name}</option>
-					{/each}
-				</select>
-				<button
-					type="button"
-					disabled={busy || !topicId}
-					onclick={() => start({ kind: 'grammar', ref: topicId })}
-				>
-					Practise
-				</button>
-			</div>
-		{:else if loaded}
-			<button type="button" class="option" disabled>Grammar topic</button>
-			<p class="hint secondary">Import class notes to get grammar topics.</p>
-		{/if}
-	</section>
+	{#if open}
+		<section data-testid="continue">
+			<h2 class="section-title">Continue</h2>
+			<Row
+				title={open.title || 'Conversation'}
+				sub="{when(open.lastMessageAt)} · {open.messageCount} {open.messageCount === 1
+					? 'message'
+					: 'messages'}"
+				href={`${resolve('/talk/chat')}?id=${encodeURIComponent(open.id)}`}
+			/>
+		</section>
+	{/if}
 
-	<section>
-		<h2>Last class</h2>
-		<button
-			type="button"
-			class="option"
-			disabled={busy || notes.length === 0}
-			onclick={() => start({ kind: 'last_class' })}
-		>
-			Talk about my last class
-		</button>
-		{#if loaded && notes.length === 0}<p class="hint secondary">No notes yet.</p>{/if}
-	</section>
-
-	<section>
-		<h2>Check-in</h2>
-		<button type="button" class="option" disabled={busy} onclick={() => start({ kind: 'checkin' })}>
-			Start check-in
-		</button>
-	</section>
-
-	<section>
-		<h2>Custom</h2>
-		<label class="field">
-			<span class="secondary">What do you want to practice?</span>
-			<textarea rows="2" bind:value={custom} placeholder="e.g. ordering food in a restaurant"
-			></textarea>
-		</label>
-		<button
-			type="button"
-			class="primary wide"
-			disabled={busy || !custom.trim()}
-			onclick={() => start({ kind: 'custom', ref: custom })}
-		>
-			Start
-		</button>
-	</section>
+	{#if ready}
+		<section data-testid="ideas">
+			<h2 class="section-title">Ideas for today</h2>
+			<Row
+				title="Use your due words"
+				sub={dueCount === 0
+					? 'No words are due'
+					: dueCount === 1
+						? '1 word, the tutor works it in'
+						: dueCount > MAX_WORDS
+							? `${dueCount} words, the tutor works in the first ${MAX_WORDS}`
+							: `${dueCount} words, the tutor works them in`}
+				disabled={busy || dueCount === 0}
+				onclick={() => start({ kind: 'vocab' })}
+			/>
+			{#if notes.length}
+				<Row
+					title="Your last class"
+					sub={notes[0].note.title}
+					disabled={busy}
+					onclick={() => start({ kind: 'last_class' })}
+				/>
+			{:else}
+				<Row
+					title="Your last class"
+					sub="Import your class notes first"
+					href={resolve('/notes/import')}
+				/>
+			{/if}
+			{#if topics.length}
+				<Row
+					title="Practice grammar"
+					sub={topics
+						.slice(0, 3)
+						.map((t) => t.name)
+						.join(', ')}
+					disabled={busy}
+					onclick={() => (sheet = 'grammar')}
+				/>
+			{:else}
+				<Row
+					title="Practice grammar"
+					sub="Import class notes to get topics"
+					href={resolve('/notes/import')}
+				/>
+			{/if}
+			{#if notes.length}
+				<Row
+					title="Words from a class"
+					sub="The vocabulary of one class"
+					disabled={busy}
+					onclick={() => (sheet = 'class')}
+				/>
+			{:else}
+				<Row
+					title="Words from a class"
+					sub="Import your class notes first"
+					href={resolve('/notes/import')}
+				/>
+			{/if}
+			<Row
+				title="Check-in"
+				sub="Five questions, then what to do next"
+				disabled={busy}
+				onclick={() => start({ kind: 'checkin' })}
+			/>
+		</section>
+	{/if}
 </div>
+
+<Sheet
+	open={sheet !== null}
+	title={sheet === 'class' ? 'Which class?' : 'Which topic?'}
+	onclose={() => (sheet = null)}
+>
+	{#if sheet === 'class'}
+		{#each notes as { note } (note.id)}
+			<Row
+				title={note.title}
+				onclick={() => start({ kind: 'vocab', ref: NOTE_REF_PREFIX + note.id })}
+			/>
+		{/each}
+	{:else}
+		{#each sheetTopics as t (t.id)}
+			<Row
+				title={t.name}
+				onclick={() => start({ kind: 'grammar', ref: t.id }, requestedTopic !== null)}
+			/>
+		{/each}
+	{/if}
+</Sheet>
 
 <style>
 	.head {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
-	}
-	.link {
-		font-weight: 600;
-	}
-	h2 {
-		font-size: 20px;
-		margin: 20px 0 8px;
-	}
-	.option,
-	.wide {
-		width: 100%;
-	}
-	.row {
-		display: flex;
-		gap: 8px;
-		margin-top: 8px;
-	}
-	.row select {
-		flex: 1;
-		min-width: 0;
-	}
-	.hint {
-		margin: 4px 0 0;
-		font-size: 14px;
-	}
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
 		margin-bottom: 8px;
 	}
-	select,
-	textarea {
-		font: inherit;
-		border-radius: 12px;
-		border: 0;
-		background: var(--soft);
-		padding: 10px 12px;
-		color: var(--text);
+	.head h1 {
+		margin: 0;
+	}
+	.history {
+		display: flex;
+		align-items: center;
 		min-height: 44px;
+		text-decoration: none;
 	}
-	textarea {
-		resize: vertical;
+	.own {
+		display: flex;
+		gap: 8px;
+		margin-top: 12px;
 	}
-	button:disabled {
+	.own .input {
+		flex: 1;
+		min-width: 0;
+		text-overflow: ellipsis;
+	}
+	.go {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 46px;
+		height: 46px;
+		padding: 0;
+		border-radius: 50%;
+		background: var(--primary);
+		color: var(--primary-text);
+	}
+	.go:disabled {
 		opacity: 0.5;
-	}
-	.error {
-		color: var(--danger);
 	}
 </style>

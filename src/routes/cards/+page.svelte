@@ -1,6 +1,17 @@
+<script module lang="ts">
+	type Filter = 'all' | 'due' | 'new';
+	/** Search and filters, kept while the app is open so they survive a visit to another screen. */
+	const kept: { search: string; filter: Filter; tag: string } = {
+		search: '',
+		filter: 'all',
+		tag: ''
+	};
+</script>
+
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import {
+		countCards,
 		deleteCard,
 		dueCount,
 		formatDue,
@@ -9,24 +20,45 @@
 		restoreCard,
 		type CardRowData
 	} from '#lib/cards/service.js';
+	import Chip from '#lib/components/ui/Chip.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Row from '#lib/components/ui/Row.svelte';
+	import Sheet from '#lib/components/ui/Sheet.svelte';
+	import Toast from '#lib/components/ui/Toast.svelte';
 
 	let rows = $state<CardRowData[]>([]);
 	let tags = $state<string[]>([]);
-	let due = $state<number | null>(null);
-	let search = $state('');
-	let tag = $state('');
+	let total = $state(0);
+	let due = $state(0);
+	let search = $state(kept.search);
+	let filter = $state<Filter>(kept.filter);
+	let tag = $state(kept.tag);
 	let loaded = $state(false);
 	let error = $state('');
+	let adding = $state(false);
+	let pickingTag = $state(false);
+	/** The card shown in the sheet. */
+	let opened = $state<CardRowData | null>(null);
 	let undo = $state<{ id: string; front: string } | null>(null);
 	let undoTimer: ReturnType<typeof setTimeout> | undefined;
+	let latest = 0;
+
+	const shown = $derived(
+		filter === 'all' ? rows : rows.filter((r) => (filter === 'due' ? r.isDue : r.isNew))
+	);
 
 	async function refresh() {
+		const run = ++latest;
 		try {
-			[rows, tags, due] = await Promise.all([
+			const result = await Promise.all([
 				listCardRows(search.trim(), tag),
 				listTags(),
+				countCards(),
 				dueCount()
 			]);
+			// A newer search or tag is on its way.
+			if (run !== latest) return;
+			[rows, tags, total, due] = result;
 			if (tag && !tags.includes(tag)) tag = '';
 			error = '';
 		} catch (e) {
@@ -43,7 +75,22 @@
 		refresh();
 	});
 
+	$effect(() => {
+		Object.assign(kept, { search, filter, tag });
+	});
+
+	function showAll() {
+		filter = 'all';
+		tag = '';
+	}
+
+	function pickTag(name: string) {
+		tag = name;
+		pickingTag = false;
+	}
+
 	async function remove(id: string, front: string) {
+		opened = null;
 		await deleteCard(id);
 		clearTimeout(undoTimer);
 		undo = { id, front };
@@ -61,123 +108,150 @@
 	}
 </script>
 
-<div class="page">
+<div class="page cards" class:has-review={due > 0}>
 	<div class="head">
 		<h1 class="large-title">Cards</h1>
-		<span class="actions">
-			<a class="add" href={resolve('/import')}>Import</a>
-			<a class="add" href={resolve('/notes/import')}>Import notes</a>
-			<a class="add" href={resolve('/cards/edit')}>Add card</a>
-		</span>
+		<button type="button" class="add" aria-label="Add words" onclick={() => (adding = true)}>
+			<Icon name="plus" />
+		</button>
 	</div>
 
-	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the review screen (T6) is not a typed route yet -->
-	<a class="review primary" href="{resolve('/')}review" data-testid="review-button">
-		Review{due ? ` · ${due} due` : ''}
-	</a>
+	<input
+		class="input"
+		type="search"
+		placeholder={total ? `Search ${total} ${total === 1 ? 'card' : 'cards'}` : 'Search cards'}
+		aria-label="Search cards"
+		bind:value={search}
+	/>
 
-	<div class="filters">
-		<input type="search" placeholder="Search cards" aria-label="Search cards" bind:value={search} />
-		{#if tags.length}
-			<select aria-label="Filter by tag" bind:value={tag}>
-				<option value="">All tags</option>
-				{#each tags as t (t)}
-					<option value={t}>{t}</option>
-				{/each}
-			</select>
+	<div class="chips filters">
+		<Chip selected={filter === 'all' && !tag} onclick={showAll}>All</Chip>
+		<Chip selected={filter === 'due'} onclick={() => (filter = 'due')}>Due</Chip>
+		<Chip selected={filter === 'new'} onclick={() => (filter = 'new')}>New</Chip>
+		{#if tag}
+			<Chip selected class="tag" aria-label="Clear tag {tag}" onclick={() => (tag = '')}>
+				<span class="name">{tag}</span> ✕
+			</Chip>
+		{:else}
+			<Chip aria-haspopup="dialog" onclick={() => (pickingTag = true)}>Tag ▾</Chip>
 		{/if}
 	</div>
 
 	{#if error}
 		<p role="alert">Could not load cards: {error}</p>
-	{:else if loaded && rows.length === 0}
+	{:else if loaded && shown.length === 0}
 		<p class="secondary">
-			{search || tag ? 'No cards match.' : 'No cards yet. Add your first card.'}
+			{total ? 'No cards match.' : 'No cards yet. Add your first card.'}
 		</p>
 	{:else}
 		<ul>
-			{#each rows as row (row.card.id)}
+			{#each shown as row (row.card.id)}
 				<li>
-					<a class="row" href="{resolve('/cards/edit')}?id={row.card.id}">
-						<span class="text">
-							<span class="front">{row.card.front}</span>
-							<span class="back">{row.card.back}</span>
-						</span>
-						<span class="due">{formatDue(row)}</span>
-						<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-							<path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" />
-						</svg>
-					</a>
-					<button
-						class="delete"
-						aria-label="Delete {row.card.front}"
-						onclick={() => remove(row.card.id, row.card.front)}
-					>
-						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-							<path
-								d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="1.5"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-							/>
-						</svg>
-					</button>
+					<Row
+						title={row.card.front}
+						sub={row.card.back}
+						trailing={row.isDue ? 'Due' : formatDue(row)}
+						aria-haspopup="dialog"
+						onclick={() => (opened = row)}
+					/>
 				</li>
 			{/each}
 		</ul>
 	{/if}
+
+	{#if due > 0}
+		<div class="bar">
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the review screen (T6) is not a typed route yet -->
+			<a class="review" href="{resolve('/')}review" data-testid="review-button">
+				Review {due}
+				{due === 1 ? 'card' : 'cards'}
+			</a>
+		</div>
+	{/if}
+
+	{#if undo}
+		<Toast message="Deleted “{undo.front}”" action="Undo" onaction={undoDelete} />
+	{/if}
 </div>
 
-{#if undo}
-	<div class="toast" role="status">
-		<span>Deleted “{undo.front}”</span>
-		<button onclick={undoDelete}>Undo</button>
-	</div>
-{/if}
+<Sheet bind:open={adding} title="Add words">
+	<Row title="New card" sub="Type one word" href={resolve('/cards/edit')} />
+	<Row
+		title="From class notes"
+		sub="Paste text or a Google Doc link"
+		href={resolve('/notes/import')}
+	/>
+	<Row title="From a file" sub="CSV with many words" href={resolve('/import')} />
+	<Row title="Your notes" sub="Notes and topics you saved" href={resolve('/notes')} />
+</Sheet>
+
+<Sheet bind:open={pickingTag} title="Choose a tag">
+	{#each tags as name (name)}
+		<Row title={name} chevron={false} onclick={() => pickTag(name)} />
+	{:else}
+		<p class="secondary">No tags yet. You can add tags when you edit a card.</p>
+	{/each}
+</Sheet>
+
+<Sheet open={!!opened} title={opened?.card.front ?? ''} onclose={() => (opened = null)}>
+	{#if opened}
+		{@const card = opened.card}
+		<p class="meaning">{card.back}</p>
+		{#if card.example}<p class="example secondary" lang="es">{card.example}</p>{/if}
+		<Row title="Edit" href="{resolve('/cards/edit')}?id={card.id}" />
+		<Row title="Delete card" danger chevron={false} onclick={() => remove(card.id, card.front)} />
+	{/if}
+</Sheet>
 
 <style>
+	.cards {
+		display: flex;
+		flex-direction: column;
+		min-height: 100dvh;
+	}
+	.has-review {
+		/* The button's bar is the bottom spacing. */
+		padding-bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom));
+		--toast-offset: 74px;
+	}
 	.head {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
+		margin-bottom: 14px;
+	}
+	h1.large-title {
+		margin: 0;
 	}
 	.add {
-		font-weight: 600;
-		text-decoration: none;
-		padding: 10px 0 10px 12px;
-	}
-	.review {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		border-radius: 12px;
-		min-height: 50px;
-		text-decoration: none;
-		font-weight: 600;
+		width: 46px;
+		height: 46px;
+		padding: 0;
+		border-radius: 50%;
 		background: var(--primary);
 		color: var(--primary-text);
-		margin: 8px 0 16px;
-	}
-	.filters {
-		display: flex;
-		gap: 8px;
-		margin-bottom: 8px;
-	}
-	input,
-	select {
-		font: inherit;
-		min-height: 44px;
-		border-radius: 12px;
-		border: 0;
-		background: var(--soft);
-		padding: 0 12px;
-		color: var(--text);
 	}
 	input {
-		flex: 1;
+		flex: none;
+	}
+	.filters {
+		margin: 10px 0 4px;
+	}
+	.filters :global(.tag) {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+	}
+	.name {
 		min-width: 0;
+		max-width: 14em;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	ul {
 		list-style: none;
@@ -185,72 +259,31 @@
 		padding: 0;
 	}
 	li {
+		/* Keeps a focused row clear of the button and tab bar. */
+		scroll-margin-bottom: calc(var(--tabbar-height) + 80px);
+	}
+	.bar {
+		position: sticky;
+		bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom));
+		margin-top: auto;
+		padding: 12px 0;
+		background: var(--bg);
+	}
+	.review {
 		display: flex;
 		align-items: center;
-		border-bottom: 1px solid var(--divider);
-	}
-	.row {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		min-height: 64px;
-		text-decoration: none;
-	}
-	.text {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-	}
-	.front {
-		font-weight: 600;
-		font-size: 17px;
-	}
-	.back {
-		color: var(--text-secondary);
-		font-size: 15px;
-	}
-	.front,
-	.back {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.due {
-		color: var(--text-secondary);
-		font-size: 13px;
-		white-space: nowrap;
-	}
-	.row svg {
-		color: var(--chevron);
-	}
-	.delete {
-		width: 44px;
-		background: none;
-		color: var(--text-secondary);
-	}
-	.toast {
-		position: fixed;
-		left: 16px;
-		right: 16px;
-		bottom: calc(var(--tabbar-height) + 12px + env(safe-area-inset-bottom));
-		max-width: 448px;
-		margin: 0 auto;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 4px 8px 4px 16px;
+		justify-content: center;
+		min-height: 50px;
 		border-radius: 12px;
 		background: var(--primary);
 		color: var(--primary-text);
-	}
-	.toast button {
-		background: none;
-		color: var(--primary-text);
 		font-weight: 600;
-		padding: 0 12px;
+		text-decoration: none;
+	}
+	.meaning,
+	.example {
+		margin: 8px 0;
+		overflow-wrap: anywhere;
+		white-space: pre-line;
 	}
 </style>

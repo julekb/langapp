@@ -12,7 +12,8 @@ vi.mock('#lib/db/index.js', async (orig) => ({
 	openMainDb: async () => db
 }));
 
-const { createCard, dueCount, formatDue, parseTags } = await import('./service');
+const { countCards, createCard, dueCount, formatDue, listCardRows, parseTags } =
+	await import('./service');
 const { gradeItem, todayQueue } = await import('../review/session');
 
 const DAY = 86_400_000;
@@ -43,6 +44,21 @@ describe('dueCount', () => {
 		db = await openTestDb();
 		repos = createRepos(db);
 		for (let i = 0; i < 5; i++) await createCard({ front: `f${i}`, back: `b${i}` }, now - DAY);
+	});
+
+	it('marks as due the same cards as the review queue, and never a new one', async () => {
+		const session = await todayQueue(db, now);
+		await gradeItem(db, session[0], 1, now, 0); // due again within minutes
+		await gradeItem(db, session[1], 4, now, 0); // due in days
+
+		const later = now + 3_600_000;
+		const rows = await listCardRows('', '', later);
+		const due = rows.filter((r) => r.isDue).map((r) => r.card.front);
+		const queued = (await todayQueue(db, later)).filter((i) => i.state.state !== 0);
+		expect(due).toEqual(queued.map((i) => i.card.front));
+		expect(due).toEqual([session[0].card.front]);
+		expect(rows.filter((r) => r.isNew)).toHaveLength(3);
+		expect(await countCards()).toBe(5);
 	});
 
 	it('uses the New cards per day setting from Settings', async () => {
