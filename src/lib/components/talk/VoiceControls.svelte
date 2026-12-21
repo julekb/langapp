@@ -1,5 +1,9 @@
+<!--
+@component The bottom bar of a chat: the page's input row (`children`), Hands-free and Voice on/off below it, and all voice logic.
+The page's round button calls `mic()` straight from the tap (iPhone needs that). In hands-free the panel takes the place of the input row.
+-->
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, type Snippet } from 'svelte';
 	import { getRepos } from '#lib/db/index.js';
 	import { getVoiceSettings, readSettings } from '#lib/settings/index.js';
 	import {
@@ -20,6 +24,7 @@
 		type ListenHandle
 	} from '#lib/speech/index.js';
 	import { isIOS } from '#lib/platform/index.js';
+	import Notice from '#lib/components/ui/Notice.svelte';
 
 	interface Props {
 		/** The tutor's latest finished reply (a new `id` means a new reply to speak). */
@@ -30,11 +35,24 @@
 		onHeard: (text: string) => void;
 		/** Hands-free turn: send the text, stream the reply, return its final text. */
 		respond: (text: string) => Promise<string>;
+		/** Out: the browser can listen, so the page can offer the mic. */
+		canListen?: boolean;
+		/** Out: the mic is on for one message. */
+		micListening?: boolean;
+		/** The input row. */
+		children: Snippet;
 	}
-	let { reply, busy, onHeard, respond }: Props = $props();
+	let {
+		reply,
+		busy,
+		onHeard,
+		respond,
+		canListen = $bindable(false),
+		micListening = $bindable(false),
+		children
+	}: Props = $props();
 	const ios = isIOS();
 
-	let canListen = $state(false);
 	let canSpeak = $state(false);
 	let speakOn = $state(false);
 	let rate = 1;
@@ -42,7 +60,6 @@
 	let lang = 'es-ES';
 	let voice: SpeechSynthesisVoice | null = null;
 
-	let micListening = $state(false);
 	let interim = $state('');
 	let hfState = $state<HandsFreeState>('idle');
 	let note = $state('');
@@ -133,7 +150,8 @@
 		if (!speakOn) silence();
 	}
 
-	function mic() {
+	/** Starts listening, or finishes when already listening. Call it synchronously inside a tap. */
+	export function mic() {
 		if (micListening) {
 			micHandle?.stop();
 			return;
@@ -225,46 +243,42 @@
 	});
 </script>
 
-{#if canListen || canSpeak}
-	<div class="voice">
-		{#if handsFreeOn}
-			<div class="hf" data-testid="hf-panel">
-				<p class="status" role="status" data-testid="hf-status">{statusLabel}</p>
-				<p class="interim secondary" data-testid="hf-interim">{interim}</p>
-				{#if hfState === 'tap'}
-					<button
-						type="button"
-						class="big talk"
-						onclick={() => {
-							unlockAudio();
-							hf?.talk();
-						}}
-						data-testid="hf-talk"
-					>
-						Tap to talk
-					</button>
-				{/if}
-				<button type="button" class="big" onclick={stopHandsFree} data-testid="hf-stop">
-					Stop
+<div class="bar">
+	{#if note}
+		<div class="note"><Notice kind="error" data-testid="voice-note">{note}</Notice></div>
+	{/if}
+	{#if handsFreeOn}
+		<div class="hf" data-testid="hf-panel">
+			<p class="status" role="status" data-testid="hf-status">{statusLabel}</p>
+			<p class="interim secondary" data-testid="hf-interim">{interim}</p>
+			{#if hfState === 'tap'}
+				<button
+					type="button"
+					class="primary big talk"
+					onclick={() => {
+						unlockAudio();
+						hf?.talk();
+					}}
+					data-testid="hf-talk"
+				>
+					Tap to talk
 				</button>
-				{#if ios}
-					<p class="secondary hint" data-testid="hf-sound-hint">
-						On iPhone, tap to talk each turn. No sound? Turn up the volume.
-					</p>
-				{/if}
-			</div>
-		{:else}
-			<div class="row">
+			{/if}
+			<button type="button" class="big" onclick={stopHandsFree} data-testid="hf-stop">Stop</button>
+			{#if ios}
+				<p class="secondary hint" data-testid="hf-sound-hint">
+					On iPhone, tap to talk each turn. No sound? Turn up the volume.
+				</p>
+			{/if}
+		</div>
+	{:else}
+		{#if micListening}
+			<p class="interim secondary" data-testid="mic-interim">{interim || 'Listening…'}</p>
+		{/if}
+		{@render children()}
+		{#if canListen || canSpeak}
+			<div class="toggles">
 				{#if canListen}
-					<button
-						type="button"
-						onclick={mic}
-						disabled={busy}
-						aria-pressed={micListening}
-						data-testid="mic"
-					>
-						{micListening ? 'Listening… tap to finish' : 'Mic'}
-					</button>
 					<button type="button" onclick={startHandsFree} disabled={busy} data-testid="hf-start">
 						Hands-free
 					</button>
@@ -276,38 +290,39 @@
 						aria-pressed={speakOn}
 						data-testid="speaker"
 					>
-						Speaker {speakOn ? 'on' : 'off'}
+						Voice {speakOn ? 'on' : 'off'}
 					</button>
 				{/if}
 			</div>
-			{#if micListening && interim}
-				<p class="interim secondary" data-testid="mic-interim">{interim}</p>
-			{/if}
 		{/if}
-		{#if note}
-			<p class="error" role="alert" data-testid="voice-note">{note}</p>
-		{/if}
-	</div>
-{/if}
+	{/if}
+</div>
 
 <style>
-	.voice {
-		padding: 4px 0;
+	.bar {
+		border-top: 1px solid var(--divider);
+		padding: 10px max(14px, calc((100% - 612px) / 2)) calc(10px + env(safe-area-inset-bottom));
 	}
-	.row {
+	.note :global(.notice) {
+		margin: 0 0 10px;
+	}
+	.toggles {
 		display: flex;
+		justify-content: center;
 		gap: 8px;
-		flex-wrap: wrap;
+		margin-top: 6px;
 	}
-	.row button[aria-pressed='true'] {
-		font-weight: 600;
+	.toggles button {
+		padding: 0 6px;
+		background: none;
+		color: var(--text-secondary);
+		font-size: 15px;
 	}
 	.hf {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 6px;
-		padding: 8px 0;
+		gap: 8px;
 	}
 	.status {
 		font-size: 20px;
@@ -315,33 +330,25 @@
 		margin: 0;
 	}
 	.interim {
-		margin: 0;
+		margin: 0 0 8px;
 		min-height: 1.4em;
 		text-align: center;
+		overflow-wrap: anywhere;
 	}
 	.hint {
-		margin: 4px 0 0;
+		margin: 0;
 		font-size: 14px;
 		text-align: center;
-	}
-	.talk {
-		min-height: 80px;
-		margin-bottom: 12px;
-		font-size: 20px;
 	}
 	.big {
 		width: 100%;
 		min-height: 56px;
 		font-size: 18px;
 		font-weight: 600;
-		border-radius: 14px;
-		border: 0;
-		background: var(--primary);
-		color: var(--primary-text);
 	}
-	.error {
-		color: var(--danger);
-		margin: 4px 0;
+	.talk {
+		min-height: 80px;
+		font-size: 20px;
 	}
 	button:disabled {
 		opacity: 0.5;

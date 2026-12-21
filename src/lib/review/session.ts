@@ -2,7 +2,13 @@
  * Review session logic: today's queue (also counted by the Cards tab and Today) and grades. No UI code here.
  * Reads `newPerDay` and `retention` through `#lib/settings`.
  */
-import { createRepos, type Card, type CardState, type SqlRunner } from '#lib/db/index.js';
+import {
+	createRepos,
+	type Card,
+	type CardState,
+	type Repos,
+	type SqlRunner
+} from '#lib/db/index.js';
 import { readSettings } from '#lib/settings/index.js';
 import {
 	buildQueue,
@@ -53,12 +59,16 @@ export async function loadConfig(db: SqlRunner): Promise<SessionConfig> {
  * A card without a state row is new.
  */
 export async function todayQueue(db: SqlRunner, now: number): Promise<ReviewItem[]> {
-	const repos = createRepos(db);
+	return todayQueueFrom(createRepos(db), now);
+}
+
+/** The same queue, for code that already has the stores. */
+export async function todayQueueFrom(repos: Repos, now: number): Promise<ReviewItem[]> {
 	const [cards, states, logs, config] = await Promise.all([
 		repos.cards.list(),
 		repos.cardState.listAll(),
 		repos.reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
-		loadConfig(db)
+		readSettings(repos)
 	]);
 	const byCard = new Map(states.map((s) => [s.card_id, s]));
 	// Oldest first, so imported words are introduced in the order they were added.
@@ -97,7 +107,7 @@ export async function gradeItem(
 	rating: Rating,
 	now: number,
 	durationMs: number,
-	options: { retention?: number; deviceId?: string } = {}
+	options: { retention?: number; deviceId?: string; logId?: string } = {}
 ): Promise<ReviewResult> {
 	const result = reviewCard(item.state, rating, now, { retention: options.retention });
 	await db.transaction(async (tx) => {
@@ -105,6 +115,7 @@ export async function gradeItem(
 		const deviceId = options.deviceId ?? (await repos.meta.get('device_id')) ?? '';
 		await repos.cardState.save({ card_id: item.card.id, ...result.state });
 		await repos.reviewLogs.append({
+			id: options.logId,
 			card_id: item.card.id,
 			...result.log,
 			duration_ms: Math.max(0, Math.round(durationMs)),
@@ -112,6 +123,18 @@ export async function gradeItem(
 		});
 	});
 	return result;
+}
+
+/**
+ * Take back one grade: put back the state the card had before it (`item` as it was graded) and remove
+ * its review log, in one transaction. The state gets a new `updated_at`, so it wins over the graded one
+ * in a sync. A card that had no state row gets the state of a new card.
+ */
+export async function undoGrade(db: SqlRunner, item: ReviewItem, logId: string): Promise<void> {
+	await db.transaction(async (tx) => {
+		await createRepos(tx).cardState.save({ card_id: item.card.id, ...item.state });
+		await tx.run('DELETE FROM review_logs WHERE id = ?', [logId]);
+	});
 }
 
 /** Earliest due time after `now` among live cards, or null when there is none. */

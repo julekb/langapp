@@ -1,6 +1,12 @@
+<!--
+@component What a finished conversation gave: mistakes, new words to add as cards, next steps. Goes inside a `<Sheet>`.
+The one button adds the chosen words and goes to Today.
+-->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import Notice from '#lib/components/ui/Notice.svelte';
 	import {
 		addWordsAsCards,
 		markDuplicateWords,
@@ -12,25 +18,32 @@
 
 	type Row = SummaryWordChoice & { selected: boolean };
 	let rows = $state<Row[]>([]);
-	let added = $state<number | null>(null);
+	let ready = $state(false);
 	let saving = $state(false);
 	let error = $state('');
 
 	onMount(async () => {
-		const marked = await markDuplicateWords(summary.new_words);
-		rows = marked.map((w) => ({ ...w, selected: !w.duplicate }));
+		try {
+			const marked = await markDuplicateWords(summary.new_words);
+			rows = marked.map((w) => ({ ...w, selected: !w.duplicate }));
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not load the words';
+		} finally {
+			ready = true;
+		}
 	});
 
-	const selectedCount = $derived(rows.filter((r) => r.selected && !r.duplicate).length);
+	const chosen = $derived(rows.filter((r) => r.selected && !r.duplicate));
+	const selectedCount = $derived(chosen.length);
+	const count = (n: number, what: string) =>
+		n === 0 ? `No ${what}s` : `${n} ${what}${n === 1 ? '' : 's'}`;
 
-	async function add() {
+	async function finish() {
 		saving = true;
 		error = '';
 		try {
-			added = await addWordsAsCards(
-				rows.filter((r) => r.selected && !r.duplicate),
-				title
-			);
+			if (selectedCount) await addWordsAsCards(chosen, title);
+			await goto(resolve('/'));
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not add the words';
 		} finally {
@@ -39,28 +52,22 @@
 	}
 </script>
 
-<section class="summary" data-testid="summary" aria-label="Conversation summary">
-	<h2>Finished</h2>
-
-	<h3>Mistakes</h3>
-	{#if summary.mistakes.length === 0}
-		<p class="secondary">No mistakes. Well done.</p>
-	{:else}
+<section data-testid="summary" aria-label="Conversation summary">
+	<h3>{count(summary.mistakes.length, 'mistake')}</h3>
+	{#if summary.mistakes.length}
 		<ul>
 			{#each summary.mistakes as m, i (i)}
 				<li>
-					<span class="wrong">{m.wrong}</span> → <strong>{m.right}</strong>
-					<span class="secondary small">{m.explanation}</span>
+					<del>{m.wrong}</del> <ins>{m.right}</ins>
+					{#if m.explanation}<span class="secondary small">{m.explanation}</span>{/if}
 				</li>
 			{/each}
 		</ul>
 	{/if}
 
-	<h3>New words</h3>
-	{#if rows.length === 0}
-		<p class="secondary">No new words.</p>
-	{:else}
-		<ul class="words">
+	<h3>{count(rows.length, 'new word')}</h3>
+	{#if rows.length}
+		<ul>
 			{#each rows as r, i (i)}
 				<li>
 					<label>
@@ -68,10 +75,10 @@
 							type="checkbox"
 							aria-label="Add word {i + 1}"
 							bind:checked={r.selected}
-							disabled={r.duplicate || added !== null}
+							disabled={r.duplicate || saving}
 						/>
 						<span>
-							<strong>{r.front}</strong> = {r.back}
+							{r.front} <span class="secondary">{r.back}</span>
 							{#if r.example}<span class="secondary small">{r.example}</span>{/if}
 							{#if r.duplicate}<span class="secondary small">already in cards</span>{/if}
 						</span>
@@ -79,17 +86,6 @@
 				</li>
 			{/each}
 		</ul>
-		{#if added === null}
-			<button class="primary full" disabled={saving || selectedCount === 0} onclick={add}>
-				Add {selectedCount} word{selectedCount === 1 ? '' : 's'} as cards
-			</button>
-		{:else}
-			<p data-testid="added">
-				Added {added} card{added === 1 ? '' : 's'}.
-				<a href={resolve('/cards')}>Open Cards</a>
-			</p>
-		{/if}
-		{#if error}<p class="error" role="alert">{error}</p>{/if}
 	{/if}
 
 	{#if summary.next_steps.length}
@@ -98,51 +94,53 @@
 			{#each summary.next_steps as s, i (i)}<li>{s}</li>{/each}
 		</ul>
 	{/if}
+
+	{#if error}<Notice kind="error">{error}</Notice>{/if}
+	<button type="button" class="primary full" disabled={saving || !ready} onclick={finish}>
+		{selectedCount === 0
+			? 'Done'
+			: selectedCount === 1
+				? 'Add word and finish'
+				: `Add ${selectedCount} words and finish`}
+	</button>
 </section>
 
 <style>
-	.summary {
-		overflow-y: auto;
-		padding: 8px 0 16px;
-		max-height: 50%;
-	}
-	h2 {
-		font-size: 17px;
-		margin: 0 0 4px;
-	}
 	h3 {
-		font-size: 15px;
-		margin: 12px 0 4px;
+		font-size: 16px;
+		margin: 14px 0 4px;
 	}
 	ul {
+		list-style: none;
 		margin: 0;
-		padding-left: 18px;
+		padding: 0;
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-	}
-	.words {
-		list-style: none;
-		padding: 0;
+		overflow-wrap: anywhere;
 	}
 	label {
 		display: flex;
-		gap: 8px;
+		gap: 10px;
 		align-items: flex-start;
+	}
+	label > span {
+		min-width: 0;
+	}
+	input {
+		flex: none;
+		width: 18px;
+		height: 18px;
+		margin: 1px 0 0;
+		accent-color: var(--primary);
 	}
 	.small {
 		display: block;
-		font-size: 13px;
-	}
-	.wrong {
-		text-decoration: line-through;
+		font-size: 14px;
 	}
 	.full {
 		width: 100%;
-		margin-top: 8px;
-	}
-	.error {
-		color: var(--danger);
+		margin-top: 18px;
 	}
 	button:disabled {
 		opacity: 0.5;

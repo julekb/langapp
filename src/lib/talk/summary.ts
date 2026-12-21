@@ -4,6 +4,7 @@ import { addCards, existingFronts } from '#lib/cards/add.js';
 import { markDuplicates } from '#lib/cards/duplicates.js';
 import { getRepos, openMainDb } from '#lib/db/index.js';
 import { readSettings } from '#lib/settings/index.js';
+import { splitReply } from './corrections.js';
 import { START_MESSAGE } from './prompts.js';
 import { finishConversation, getConversation } from './store.js';
 
@@ -111,7 +112,9 @@ export async function finishAndSummarize(id: string): Promise<ConversationSummar
 	const settings = await readSettings(repos);
 	const transcript = conv.messages
 		.filter((m) => m.content !== START_MESSAGE)
-		.map((m) => `${m.role === 'user' ? 'Learner' : 'Tutor'}: ${m.content}`)
+		.map((m) =>
+			m.role === 'user' ? `Learner: ${m.content}` : `Tutor: ${splitReply(m.content).text}`
+		)
 		.join('\n');
 	const ai = await getAiProvider(repos);
 	const raw = await ai.complete<unknown>({

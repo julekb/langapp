@@ -16,7 +16,7 @@
 	 * There `<main>` is a flex column filling the screen under the Sync paused badge,
 	 * so the page's root element takes `flex: 1; min-height: 0` instead of a `100dvh` height.
 	 */
-	const FULL_SCREEN: string[] = [];
+	const FULL_SCREEN: string[] = ['/review', '/talk/chat'];
 	const fullScreen = $derived(FULL_SCREEN.includes(page.route.id ?? ''));
 
 	installGlobalLogging();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conversationSub, languageLabel, summarizeQueue } from './summary';
+import { conversationSub, languageLabel, summarizeQueue, writingSub } from './summary';
 
 describe('summarizeQueue', () => {
 	it('is done with no cards', () => {
@@ -28,13 +28,33 @@ describe('languageLabel', () => {
 	});
 });
 
-describe('conversationSub', () => {
-	it('invites practice when there are no conversations yet', () => {
-		expect(conversationSub(0)).toBe('Practice speaking');
+describe('writingSub', () => {
+	const fb = (ok: boolean, n: number) => ({
+		ok,
+		corrected: '',
+		tip: '',
+		mistakes: Array.from({ length: n }, () => ({ wrong: 'a', right: 'b', explanation: '' }))
 	});
 
-	it('counts past conversations', () => {
-		expect(conversationSub(1)).toBe('1 conversation');
-		expect(conversationSub(4)).toBe('4 conversations');
+	it('describes the exercise when there is no earlier correction', () => {
+		expect(writingSub(null)).toBe('Short exercise with corrections');
+		expect(writingSub(fb(false, 0))).toBe('Short exercise with corrections');
+	});
+
+	it('says how the last one went', () => {
+		expect(writingSub(fb(true, 0))).toBe('Last time: correct');
+		expect(writingSub(fb(false, 1))).toBe('Last time: 1 mistake');
+		expect(writingSub(fb(false, 2))).toBe('Last time: 2 mistakes');
+	});
+});
+
+describe('conversationSub', () => {
+	it('invites practice when there is nothing to continue', () => {
+		expect(conversationSub(null)).toBe('Practice speaking');
+	});
+
+	it('names the open conversation', () => {
+		expect(conversationSub({ title: 'Ordering food' })).toBe('Continue “Ordering food”');
+		expect(conversationSub({ title: '  ' })).toBe('Continue your conversation');
 	});
 });

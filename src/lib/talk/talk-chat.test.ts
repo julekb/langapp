@@ -7,9 +7,21 @@ const repos = createRepos(await openTestDb());
 vi.mock('#lib/db/index.js', () => ({ getRepos: async () => repos }));
 
 const chat = await import('./chat');
+const { splitReply } = await import('./corrections');
 const { buildTutorSystem, MAX_NOTE_CHARS } = await import('./prompts');
 
 const base = { language: 'es-ES', nativeLanguage: 'pl', level: 'B1' };
+
+it('gives the tutor the words that Today counts, also a card that has no review state yet', async () => {
+	const card = await repos.cards.create({ front: 'la mesa', back: 'table' });
+	const { todayQueueFrom } = await import('../review/session');
+	const now = Date.now();
+	const queue = await todayQueueFrom(repos, now);
+	expect(queue.map((q) => q.card.id)).toEqual([card.id]);
+	const material = await chat.loadTopicMaterial({ kind: 'vocab' }, now);
+	expect(material).toMatchObject({ words: [{ front: 'la mesa', back: 'table' }] });
+	await repos.cards.softDelete(card.id);
+});
 
 describe('buildTutorSystem', () => {
 	it('sets language, level, rules and opening', () => {
@@ -21,6 +33,15 @@ describe('buildTutorSystem', () => {
 		expect(s).toContain('one question at a time');
 		expect(s).toContain('open the conversation');
 		expect(s).toContain('el subjuntivo');
+	});
+	it('asks for corrections as marks before the reply, not inside it', () => {
+		const s = buildTutorSystem({ ...base, topic: { kind: 'custom', text: 'x' } });
+		expect(s).toContain('[[wrong => right]]');
+		expect(s).toContain('at most 2');
+		expect(s).toContain('Do not correct');
+		expect(s).not.toContain('inside your reply');
+		// The example in the prompt is one the app can read.
+		expect(splitReply('[[wrong => right]]').corrections).toHaveLength(1);
 	});
 	it('lists vocab words', () => {
 		const s = buildTutorSystem({
@@ -101,6 +122,19 @@ describe('chat flow', () => {
 			'bien',
 			'Hola, ¿qué tal?'
 		]);
+		setAiProviderForTests(null);
+	});
+
+	it('stores a reply with corrections as received and sends it back to the tutor', async () => {
+		const raw = '[[yo quiere => yo quiero]]\nVale.';
+		const seen: StreamOptions[] = [];
+		setAiProviderForTests(fake(['[[yo quiere', ' => yo quiero]]\nVale.'], seen));
+		const conv = await chat.startConversation({ kind: 'custom', ref: 'x' });
+		await chat.sendUserMessage(conv.id, 'yo quiere pizza');
+		expect((await chat.streamReply(conv.id, () => {}))?.content).toBe(raw);
+		await chat.sendUserMessage(conv.id, 'sí');
+		await chat.streamReply(conv.id, () => {});
+		expect(seen[1].messages[1]).toEqual({ role: 'assistant', content: raw });
 		setAiProviderForTests(null);
 	});
 

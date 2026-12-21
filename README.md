@@ -55,6 +55,10 @@ Only Google accounts you added as test users can sign in while the consent scree
 
 Importing a Google Doc: paste the Doc link on Import notes and tap Fetch doc. The app reads the Doc with the Google Docs API (`docs.googleapis.com/v1/documents/{id}`) and asks for the extra `https://www.googleapis.com/auth/documents.readonly` scope only the first time, not at sign-in. Sync keeps using `drive.file`. No Picker is used. If you untick the permission, or the Docs API is off, the import page says so and offers Reconnect. Settings, Google has the click-by-click setup steps. While the consent screen is in Testing, Google shows a "Google hasn't verified this app" warning on that prompt: choose Advanced, then Continue. This is expected with your own client ID.
 
+## Review
+
+Review uses the whole screen (no tab bar). Undo (button or `U`) takes back grades of the current session one by one, also from the end screen: the card gets its previous state back and that review log is removed. A log that another device already received can come back with a sync. Edit card, after the answer is shown, changes front, back and example without leaving the session. Code: `src/lib/review/`.
+
 ## AI
 
 All AI code is in `src/lib/ai/` and is the only place that imports `@anthropic-ai/sdk` (Claude is the only provider). The API key is pasted in Settings and kept in `local_meta` (this device only, never synced); model choices per task (`aiModel.<task>`) and `aiProvider` are synced settings. Defaults: notes import and writing correction use `claude-sonnet-5-5`, writing exercises use `claude-haiku-5-5`.
@@ -73,9 +77,9 @@ Faking the provider (no real API calls in tests):
 
 ## Talk (conversation)
 
-The Talk tab is a tutor chat: pick a topic (Vocab, Grammar, Last class, Check-in, or your own text), and replies stream in. Code is in `src/lib/talk/` (prompts, chat flow, summary, check-in material) and `src/routes/talk/`. Conversations and their messages are synced (`conversations`, `conversation_messages`). The tutor corrects mistakes briefly in its replies; Finish gives a summary (mistakes, new words, next steps) and lets you add new words as cards (tag `talk`). Conversation, summary and check-in use `claude-haiku-5-5` by default; change them in Settings. Only the last 30 messages are sent with each reply, to keep cost down.
+The Talk tab is a tutor chat: pick a topic (Vocab, Grammar, Last class, Check-in, or your own text), and replies stream in. Code is in `src/lib/talk/` (prompts, chat flow, summary, check-in material) and `src/routes/talk/`. Conversations and their messages are synced (`conversations`, `conversation_messages`). The tutor starts a reply with one line per mistake, `[[wrong => right]]` (at most 2). Replies are stored as received; `splitReply()` in `corrections.ts` takes the marks out before a reply is shown, spoken or summarised, and the chat shows them under your message. Finish gives a summary (mistakes, new words, next steps) and lets you add new words as cards (tag `talk`). Conversation, summary and check-in use `claude-haiku-5-5` by default; change them in Settings. Only the last 30 messages are sent with each reply, to keep cost down.
 
-Voice (`src/lib/speech/`): a mic button for one spoken message, spoken replies, and hands-free mode (listen, send, speak, repeat until Stop). Hands-free keeps the screen on with the Wake Lock API and needs the app open. Voice works best in Chrome (on Mac, install the app from Chrome). Speech recognition is off in Firefox and unreliable in iPhone Safari; the mic and hands-free buttons are hidden where the browser has no recognition. Voice options are in Settings, Voice.
+Voice (`src/lib/speech/`): one round button in the chat (Mic when the field is empty, Send when there is text, Stop while listening or while the tutor answers), spoken replies, and hands-free mode (listen, send, speak, repeat until Stop). Hands-free keeps the screen on with the Wake Lock API and needs the app open. Voice works best in Chrome (on Mac, install the app from Chrome). Speech recognition is off in Firefox and unreliable in iPhone Safari; without recognition there is no Hands-free and the round button only sends. Voice options are in Settings, Voice.
 
 ## Storage
 

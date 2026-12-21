@@ -24,12 +24,14 @@ test('import notes with the fake AI, review, approve and see the note', async ({
 
 	// An existing card makes "la casa" a duplicate.
 	await page.goto('/cards');
-	await page.getByRole('link', { name: 'Add card' }).click();
+	await page.getByRole('button', { name: 'Add words' }).click();
+	await page.getByRole('link', { name: /New card/ }).click();
 	await page.getByLabel('Front').fill('La Casa');
 	await page.getByLabel('Back').fill('house');
 	await page.getByRole('button', { name: 'Save' }).click();
 
-	await page.getByRole('link', { name: 'Import notes' }).click();
+	await page.getByRole('button', { name: 'Add words' }).click();
+	await page.getByRole('link', { name: /From class notes/ }).click();
 	await expect(page.getByRole('heading', { name: 'Import notes' })).toBeVisible();
 	await page.getByLabel('Notes').fill('la casa, el perro. Ser vs estar.');
 	await page.getByLabel('Class date').fill('2026-12-16');
@@ -52,7 +54,7 @@ test('import notes with the fake AI, review, approve and see the note', async ({
 
 	// The approved card exists with the edit
 	await page.goto('/cards');
-	await expect(page.getByRole('link', { name: /el perro/ })).toContainText('the big dog');
+	await expect(page.getByRole('button', { name: /el perro/ })).toContainText('the big dog');
 });
 
 test('shows the AI error message', async ({ page }) => {

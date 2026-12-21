@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createRepos, type Db, type Repos } from '#lib/db/index.js';
 import { openTestDb } from '#lib/db/testing.js';
 import { createInitialState, previewIntervals, reviewCard } from '#lib/srs/index.js';
-import { describeNextDue, gradeItem, loadSession, nextDueAfter } from './session.js';
+import { describeNextDue, gradeItem, loadSession, nextDueAfter, undoGrade } from './session.js';
 
 const NOW = new Date(2026, 11, 18, 10, 0).getTime();
 let db: Db;
@@ -82,6 +82,58 @@ describe('gradeItem', () => {
 		// Both new cards were started today; the third must wait for tomorrow.
 		const again = await loadSession(db, NOW + 60_000);
 		expect(again.every((i) => i.card.front !== 'w2')).toBe(true);
+	});
+});
+
+describe('undoGrade', () => {
+	it('grade, undo and grade again is the same as grading once, with one log', async () => {
+		const card = await addCard('hola', 1000);
+		await repos.cardState.save({ card_id: card.id, ...createInitialState(1000) });
+		const [item] = await loadSession(db, NOW);
+
+		await gradeItem(db, item, 1, NOW, 100, { logId: 'first' });
+		await undoGrade(db, item, 'first');
+		expect(await repos.cardState.get(card.id)).toMatchObject(item.state);
+		expect(await repos.reviewLogs.listByCard(card.id)).toEqual([]);
+
+		const [again] = await loadSession(db, NOW);
+		expect(again).toEqual(item);
+		await gradeItem(db, again, 3, NOW, 100, { logId: 'second' });
+		const once = reviewCard(item.state, 3, NOW);
+		expect(await repos.cardState.get(card.id)).toMatchObject(once.state);
+		const logs = await repos.reviewLogs.listByCard(card.id);
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toMatchObject({ id: 'second', ...once.log });
+	});
+
+	it('gives the restored state a newer updated_at', async () => {
+		const card = await addCard('hola', 1000);
+		const [item] = await loadSession(db, NOW);
+		await gradeItem(db, item, 4, NOW, 0, { logId: 'x' });
+		await db.run('UPDATE card_state SET updated_at = 5 WHERE card_id = ?', [card.id]);
+		await undoGrade(db, item, 'x');
+		expect((await repos.cardState.get(card.id))!.updated_at).toBeGreaterThan(5);
+	});
+
+	it('a card without a state row is new again, and only that log goes', async () => {
+		const a = await addCard('a', 1000);
+		await addCard('b', 2000);
+		const [first, second] = await loadSession(db, NOW);
+		await gradeItem(db, first, 4, NOW, 0, { logId: 'a' });
+		await gradeItem(db, second, 4, NOW, 0, { logId: 'b' });
+		await undoGrade(db, first, 'a');
+		expect((await loadSession(db, NOW)).map((i) => i.card.id)).toEqual([a.id]);
+		expect((await repos.cardState.get(a.id))!.reps).toBe(0);
+		expect(await repos.reviewLogs.listBetween(0, NOW + 1)).toMatchObject([{ id: 'b' }]);
+	});
+
+	it('keeps the grade when the log cannot be removed', async () => {
+		const card = await addCard('hola', 1000);
+		const [item] = await loadSession(db, NOW);
+		const result = await gradeItem(db, item, 4, NOW, 0, { logId: 'x' });
+		await db.exec('DROP TABLE review_logs');
+		await expect(undoGrade(db, item, 'x')).rejects.toThrow();
+		expect(await repos.cardState.get(card.id)).toMatchObject(result.state);
 	});
 });
 
