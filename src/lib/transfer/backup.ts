@@ -1,20 +1,8 @@
 import type { SqlRunner } from '../db/db';
 import type { Db } from '../db/db';
+import { DATA_TABLES } from '../db/tables';
 import { toCsv } from './csv';
 import { IMPORT_FIELDS } from './import';
-
-/** The tables that hold user data. `local_meta` stays on the device. */
-const DATA_TABLES = [
-	'cards',
-	'card_state',
-	'review_logs',
-	'settings',
-	'notes',
-	'topics',
-	'writing_attempts',
-	'conversations',
-	'conversation_messages'
-] as const;
 
 const SQLITE_MAGIC = 'SQLite format 3\0';
 
@@ -89,11 +77,11 @@ export async function restoreBackup(
 	const backup = await openBackup(bytes, open);
 	try {
 		const data = new Map<string, Record<string, unknown>[]>();
-		for (const table of DATA_TABLES) {
+		for (const { table } of DATA_TABLES) {
 			data.set(table, await backup.all(`SELECT * FROM ${table}`));
 		}
 		await target.transaction(async (tx) => {
-			for (const table of DATA_TABLES) {
+			for (const { table } of DATA_TABLES) {
 				await tx.run(`DELETE FROM ${table}`);
 				for (const row of data.get(table)!) {
 					const cols = Object.keys(row);

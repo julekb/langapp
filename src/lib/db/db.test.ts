@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './db';
 import { MIGRATIONS, SCHEMA_VERSION, migrate } from './migrations';
 import { createRepos, type Repos } from './repos';
+import { DATA_TABLES } from './tables';
 import { openTestDb, openTestDbFromBytes } from './testing';
 import type { CardStateInput, ReviewLogInput } from './types';
 
@@ -65,6 +66,19 @@ describe('migrations', () => {
 				'writing_attempts'
 			])
 		);
+	});
+
+	it('lists every table except local_meta in DATA_TABLES, so none is missed by sync and backups', async () => {
+		const tables = await db.all<{ name: string }>(
+			"SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'local_meta' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"
+		);
+		expect(DATA_TABLES.map((t) => t.table).sort()).toEqual(tables.map((t) => t.name));
+		for (const { table, key, appendOnly } of DATA_TABLES) {
+			const cols = await db.all<{ name: string; pk: number }>(`PRAGMA table_info(${table})`);
+			expect(cols.filter((c) => c.pk).map((c) => c.name)).toEqual([key]);
+			// Merging needs `updated_at` to pick the newest row.
+			if (!appendOnly) expect(cols.map((c) => c.name)).toContain('updated_at');
+		}
 	});
 
 	it('is idempotent', async () => {

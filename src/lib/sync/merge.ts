@@ -1,27 +1,8 @@
 import type { SqlRunner } from '../db/db';
+import { DATA_TABLES } from '../db/tables';
 
 type Row = Record<string, unknown>;
 type Value = string | number | null;
-
-interface TableSpec {
-	table: string;
-	key: string;
-	/** Rows are never changed once written: the merge is a union by key. */
-	appendOnly?: boolean;
-}
-
-/** Tables that sync. `local_meta` stays on the device. */
-export const SYNC_TABLES: TableSpec[] = [
-	{ table: 'cards', key: 'id' },
-	{ table: 'card_state', key: 'card_id' },
-	{ table: 'settings', key: 'key' },
-	{ table: 'notes', key: 'id' },
-	{ table: 'topics', key: 'id' },
-	{ table: 'writing_attempts', key: 'id' },
-	{ table: 'conversations', key: 'id' },
-	{ table: 'conversation_messages', key: 'id' },
-	{ table: 'review_logs', key: 'id', appendOnly: true }
-];
 
 export interface MergeSummary {
 	/** Rows added or replaced in the local database. */
@@ -52,11 +33,11 @@ function remoteWins(local: Row, remote: Row): boolean {
 export async function mergeInto(local: SqlRunner, remote: SqlRunner): Promise<MergeSummary> {
 	let changed = 0;
 	const remoteRows = new Map<string, Row[]>();
-	for (const { table } of SYNC_TABLES) {
+	for (const { table } of DATA_TABLES) {
 		remoteRows.set(table, await remote.all<Row>(`SELECT * FROM ${table}`));
 	}
 	await local.transaction(async (tx) => {
-		for (const { table, key, appendOnly } of SYNC_TABLES) {
+		for (const { table, key, appendOnly } of DATA_TABLES) {
 			const mine = new Map<unknown, Row>();
 			for (const row of await tx.all<Row>(`SELECT * FROM ${table}`)) mine.set(row[key], row);
 			for (const row of remoteRows.get(table)!) {
@@ -83,7 +64,7 @@ export async function mergeInto(local: SqlRunner, remote: SqlRunner): Promise<Me
  */
 export async function contentDigest(db: SqlRunner): Promise<string> {
 	let text = '';
-	for (const { table, key, appendOnly } of SYNC_TABLES) {
+	for (const { table, key, appendOnly } of DATA_TABLES) {
 		// Every edit sets a new `updated_at`, so key and time identify a row's content.
 		const row = appendOnly ? key : `${key} || ' ' || updated_at`;
 		const [{ rows }] = await db.all<{ rows: string | null }>(
