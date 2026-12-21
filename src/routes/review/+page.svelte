@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { openMainDb, getDeviceId, type Db } from '#lib/db/index.js';
@@ -13,16 +14,18 @@
 	} from '#lib/review/session.js';
 	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
+	import { logWarn } from '#lib/debug/log.js';
 	import { readSettings } from '#lib/settings/index.js';
 	import {
 		compareSpeech,
+		describeSpeechError,
 		findVoice,
-		listenOnce,
+		listen,
 		recognitionSupported,
 		speak,
 		stopSpeaking,
 		type CompareResult,
-		type Listener
+		type ListenHandle
 	} from '#lib/speech/index.js';
 	import { CardStateKind, type IntervalPreview, type Rating } from '#lib/srs/index.js';
 
@@ -58,7 +61,7 @@
 	let heard = $state<{ text: string; result: CompareResult } | null>(null);
 	let speechNote = $state('');
 	let noteShown = false;
-	let listener: Listener | null = null;
+	let listener: ListenHandle | null = null;
 
 	const current = $derived(queue[0] ?? null);
 	const total = $derived(done + queue.length);
@@ -78,7 +81,11 @@
 			showCurrent();
 			lang = (await readSettings(createRepos(db))).language;
 			canSay = recognitionSupported();
-			voice = await findVoice(lang);
+			// Not awaited: voices can load late. The card shows now, Listen is added when one is found.
+			findVoice(lang).then(
+				(v) => (voice = v),
+				(e) => logWarn('speech', `No voice for Listen: ${e}`)
+			);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -86,21 +93,22 @@
 		}
 	}
 
-	function resetSpeech() {
+	function resetSpeech(reason: string) {
 		stopSpeaking();
-		listener?.stop();
+		listener?.abort(reason);
 		listener = null;
 		speaking = false;
 		listening = false;
 		heard = null;
 	}
 
-	function listen() {
+	function play() {
 		if (!current || !voice) return;
 		speaking = true;
 		speak(current.card.front, voice, () => (speaking = false));
 	}
 
+	/** Called straight from the tap: iPhone only hears a session started inside it, so no await. */
 	function sayIt() {
 		if (!current || listening) return;
 		const expected = current.card.front;
@@ -108,30 +116,34 @@
 		speaking = false;
 		heard = null;
 		listening = true;
-		listener = listenOnce({
-			lang,
-			onResult: (text) => (heard = { text, result: compareSpeech(expected, text, lang) }),
-			onError: (code) => {
-				if (code === 'no-speech' || code === 'aborted') return;
+		const handle = listen({ lang });
+		listener = handle;
+		void handle.done.then((out) => {
+			// A later card or tap has taken over.
+			if (listener !== handle) return;
+			listener = null;
+			listening = false;
+			if (out.ok) {
+				heard = { text: out.text, result: compareSpeech(expected, out.text, lang) };
+			} else if (out.error !== 'no-speech' && out.error !== 'aborted' && !noteShown) {
 				// Recognition often fails on iPhone Safari; say so once.
-				if (!noteShown) {
-					noteShown = true;
-					speechNote =
-						code === 'not-allowed' || code === 'service-not-allowed'
-							? 'Say it needs microphone and speech recognition access.'
-							: 'Speech recognition is not working in this browser.';
-				}
-			},
-			onEnd: () => {
-				listening = false;
-				listener = null;
+				noteShown = true;
+				speechNote = noteFor(out.error);
 			}
 		});
-		if (!listener) listening = false;
+	}
+
+	function noteFor(code: string): string {
+		if (code === 'not-allowed' || code === 'service-not-allowed') {
+			return 'Say it needs microphone and speech recognition access.';
+		}
+		// The iOS mute bug has its own fix (restart the app), so say that one in full.
+		if (code === 'muted') return describeSpeechError(code)!;
+		return 'Speech recognition is not working in this browser.';
 	}
 
 	function showCurrent() {
-		resetSpeech();
+		resetSpeech('next card');
 		revealed = false;
 		shownAt = performance.now();
 		previews = queue[0] ? previewFor(queue[0], Date.now(), retention) : [];
@@ -162,6 +174,7 @@
 			queue = comesBack ? [...rest, { card: item.card, state: result.state }] : rest;
 			if (!comesBack) done += 1;
 			if (queue.length === 0) {
+				resetSpeech('review finished');
 				nextText = describeNextDue(await nextDueAfter(db, Date.now()), Date.now());
 			} else {
 				showCurrent();
@@ -194,6 +207,8 @@
 	$effect(() => {
 		start();
 	});
+
+	onDestroy(() => resetSpeech('left review'));
 </script>
 
 <svelte:window {onkeydown} />
@@ -266,7 +281,7 @@
 				<div class="speech" onclick={(e) => e.stopPropagation()}>
 					<div class="speech-buttons">
 						{#if voice}
-							<button onclick={listen} disabled={speaking}>
+							<button onclick={play} disabled={speaking}>
 								{speaking ? 'Playing…' : 'Listen'}
 							</button>
 						{/if}

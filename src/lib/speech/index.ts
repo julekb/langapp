@@ -1,9 +1,9 @@
 export { compareSpeech, tokenize, type CompareResult, type WordMatch } from './compare';
 export { findVoice, loadVoices, pickVoice, speak, stopSpeaking } from './synthesis';
-export { listenOnce, recognitionSupported, type Listener, type ListenOptions } from './recognition';
 export {
 	listen,
 	makeListen,
+	recognitionSupported,
 	type ListenFn,
 	type ListenHandle,
 	type ListenOpts,
