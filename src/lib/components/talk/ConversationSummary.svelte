@@ -142,7 +142,7 @@
 		margin-top: 8px;
 	}
 	.error {
-		color: #b3261e;
+		color: var(--danger);
 	}
 	button:disabled {
 		opacity: 0.5;

@@ -68,6 +68,6 @@
 	.msg {
 		width: 100%;
 		margin: 0 8px 4px 0;
-		color: #b00020;
+		color: var(--danger);
 	}
 </style>

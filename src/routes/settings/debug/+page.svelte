@@ -160,6 +160,6 @@
 		color: #a15c00;
 	}
 	.error .msg {
-		color: #b00020;
+		color: var(--danger);
 	}
 </style>

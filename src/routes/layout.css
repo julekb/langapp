@@ -7,6 +7,8 @@
 	--primary-text: #ffffff;
 	--bg: #ffffff;
 	--chevron: #c7c7cc;
+	--danger: #b3261e;
+	--success: #1f6f43;
 	--tabbar-height: 56px;
 	font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
@@ -41,6 +43,7 @@ button.primary {
 	background: var(--primary);
 	color: var(--primary-text);
 	min-height: 50px;
+	font-weight: 600;
 }
 
 h1.large-title {
@@ -57,4 +60,45 @@ h1.large-title {
 
 .secondary {
 	color: var(--text-secondary);
+}
+
+/* Shared looks for new screens. The matching components are in #lib/components/ui/. */
+
+/* A small grey heading above a list ("Then", "Recent"). */
+.section-title {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--text-secondary);
+	margin: 22px 0 4px;
+}
+
+/* A wrapping line of <Chip>s. */
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+/* A soft text field: <input>, <textarea> or <select>. 16px stops iPhone from zooming in. */
+.input {
+	font: inherit;
+	font-size: 16px;
+	width: 100%;
+	min-height: 44px;
+	border: 0;
+	border-radius: 12px;
+	background: var(--soft);
+	color: var(--text);
+	padding: 10px 12px;
+}
+
+/* Corrections: the wrong words, then the right ones. */
+del {
+	color: var(--danger);
+}
+
+ins {
+	color: var(--success);
+	text-decoration: none;
+	font-weight: 600;
 }

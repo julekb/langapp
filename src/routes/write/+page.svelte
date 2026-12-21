@@ -2,6 +2,8 @@
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { isAiError } from '#lib/ai/index.js';
+	import Chip from '#lib/components/ui/Chip.svelte';
+	import Notice from '#lib/components/ui/Notice.svelte';
 	import type { Topic, WritingAttempt } from '#lib/db/index.js';
 	import {
 		checkAnswer,
@@ -120,26 +122,22 @@
 
 	<div class="kinds" role="group" aria-label="Exercise type">
 		{#each EXERCISE_KINDS as k (k)}
-			<button
-				type="button"
-				class:active={kind === k}
-				aria-pressed={kind === k}
-				onclick={() => (kind = k)}
-			>
-				{KIND_LABELS[k]}
-			</button>
+			<Chip selected={kind === k} onclick={() => (kind = k)}>{KIND_LABELS[k]}</Chip>
 		{/each}
 	</div>
 
 	{#if topics.length}
 		<label class="field">
 			<span class="secondary">Topic (optional)</span>
-			<select bind:value={topicId}>
-				<option value="">Any topic</option>
-				{#each topics as t (t.id)}
-					<option value={t.id}>{t.name}</option>
-				{/each}
-			</select>
+			<span class="select">
+				<select class="input" bind:value={topicId}>
+					<option value="">Any topic</option>
+					{#each topics as t (t.id)}
+						<option value={t.id}>{t.name}</option>
+					{/each}
+				</select>
+				<span class="secondary" aria-hidden="true">▾</span>
+			</span>
 		</label>
 	{/if}
 
@@ -154,7 +152,7 @@
 	</button>
 
 	{#if error}
-		<p class="error" role="alert" data-testid="error">{error}</p>
+		<Notice kind="error" data-testid="error">{error}</Notice>
 	{/if}
 
 	{#if prompt}
@@ -162,7 +160,7 @@
 			<p class="prompt" data-testid="prompt">{prompt}</p>
 			<label class="field">
 				<span class="secondary">Your answer</span>
-				<textarea rows="4" bind:value={answer} data-testid="answer"></textarea>
+				<textarea class="input" rows="4" bind:value={answer} data-testid="answer"></textarea>
 			</label>
 			<button
 				type="button"
@@ -178,7 +176,7 @@
 
 	{#if correction}
 		<section class="result" aria-label="Correction" data-testid="correction">
-			<h2>{correction.ok ? 'Correct' : 'Corrected'}</h2>
+			<h2 class="section-title">{correction.ok ? 'Correct' : 'Corrected'}</h2>
 			<p class="corrected" data-testid="corrected">{correction.corrected}</p>
 			{#if correction.mistakes.length}
 				<ul class="mistakes">
@@ -196,7 +194,7 @@
 		</section>
 	{/if}
 
-	<h2>Recent</h2>
+	<h2 class="section-title">Recent</h2>
 	{#if recent.length === 0}
 		<p class="secondary">No attempts yet.</p>
 	{:else}
@@ -236,25 +234,27 @@
 		gap: 8px;
 		margin-bottom: 12px;
 	}
-	.kinds button.active {
-		background: var(--primary);
-		color: var(--primary-text);
-	}
 	.field {
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
 		margin-bottom: 12px;
 	}
-	select,
-	textarea {
-		font: inherit;
-		border-radius: 12px;
-		border: 0;
-		background: var(--soft);
-		padding: 10px 12px;
-		color: var(--text);
-		min-height: 44px;
+	.select {
+		position: relative;
+		display: block;
+	}
+	select {
+		appearance: none;
+		padding-right: 36px;
+		text-overflow: ellipsis;
+	}
+	.select span {
+		position: absolute;
+		right: 14px;
+		top: 50%;
+		transform: translateY(-50%);
+		pointer-events: none;
 	}
 	textarea {
 		resize: vertical;
@@ -264,9 +264,6 @@
 	}
 	button:disabled {
 		opacity: 0.5;
-	}
-	.error {
-		color: #b3261e;
 	}
 	.exercise,
 	.result {
@@ -278,10 +275,6 @@
 		background: var(--soft);
 		border-radius: 12px;
 		padding: 12px;
-	}
-	h2 {
-		font-size: 20px;
-		margin: 20px 0 8px;
 	}
 	.corrected {
 		font-size: 17px;
@@ -298,24 +291,25 @@
 		padding: 8px 0;
 		border-bottom: 1px solid var(--divider);
 	}
-	ins {
-		text-decoration: none;
-		font-weight: 600;
-	}
 	.recent li {
 		display: flex;
 		gap: 8px;
 		align-items: center;
-		min-height: 44px;
+		min-height: 58px;
 		border-bottom: 1px solid var(--divider);
 	}
 	.kind {
 		font-weight: 600;
 		flex: 1;
 	}
+	.recent .secondary {
+		font-size: 15px;
+	}
 	.count {
 		min-width: 80px;
 		text-align: right;
+		font-size: 15px;
+		color: var(--text-secondary);
 	}
 	.delete {
 		display: grid;
