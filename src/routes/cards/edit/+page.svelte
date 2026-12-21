@@ -17,6 +17,8 @@
 	let notFound = $state(false);
 	let saving = $state(false);
 	let error = $state('');
+	/** A new word that is already a card: ask before adding it again. */
+	let duplicate = $state(false);
 
 	$effect(() => {
 		const cardId = id;
@@ -44,8 +46,13 @@
 		});
 	});
 
-	async function save(event: SubmitEvent) {
+	function submit(event: SubmitEvent) {
 		event.preventDefault();
+		save(false);
+	}
+
+	async function save(allowDuplicate: boolean) {
+		duplicate = false;
 		if (!front.trim() || !back.trim()) {
 			error = 'Front and back are required.';
 			return;
@@ -63,7 +70,11 @@
 		};
 		try {
 			if (id) await updateCard(id, input);
-			else await createCard(input);
+			else if (!(await createCard(input, Date.now(), allowDuplicate))) {
+				duplicate = true;
+				saving = false;
+				return;
+			}
 			await goto(resolve('/cards'));
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -79,8 +90,16 @@
 	{#if notFound}
 		<p class="secondary">This card no longer exists.</p>
 	{:else if !loading}
-		<form onsubmit={save}>
-			<label>Front <input bind:value={front} required lang="es" autocapitalize="none" /></label>
+		<form onsubmit={submit}>
+			<label>
+				Front <input
+					bind:value={front}
+					oninput={() => (duplicate = false)}
+					required
+					lang="es"
+					autocapitalize="none"
+				/>
+			</label>
 			<label>Back <input bind:value={back} required /></label>
 			<label>Part of speech <input bind:value={partOfSpeech} placeholder="noun, verb…" /></label>
 			<label>Pronunciation <input bind:value={pronunciation} /></label>
@@ -88,6 +107,10 @@
 			<label>Source <input bind:value={source} placeholder="Class on 16 Dec" /></label>
 			<label>Tags <input bind:value={tagText} placeholder="Separate with commas" /></label>
 			{#if error}<p role="alert">{error}</p>{/if}
+			{#if duplicate}
+				<p role="alert">You already have this card</p>
+				<button type="button" disabled={saving} onclick={() => save(true)}>Add anyway</button>
+			{/if}
 			<button class="primary" type="submit" disabled={saving}>Save</button>
 		</form>
 	{/if}

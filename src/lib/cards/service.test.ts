@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Db } from '../db/db';
 import { createRepos, type Repos } from '../db/repos';
 import { openTestDb } from '../db/testing';
 import { writeSetting } from '../settings/index';
 
+let db: Db;
 let repos: Repos;
 vi.mock('#lib/db/index.js', async (orig) => ({
 	...(await orig<typeof import('#lib/db/index.js')>()),
-	getRepos: async () => repos
+	getRepos: async () => repos,
+	openMainDb: async () => db
 }));
 
 const { createCard, dueCount, formatDue, parseTags } = await import('./service');
@@ -36,7 +39,8 @@ describe('formatDue', () => {
 
 describe('dueCount', () => {
 	beforeEach(async () => {
-		repos = createRepos(await openTestDb());
+		db = await openTestDb();
+		repos = createRepos(db);
 		for (let i = 0; i < 5; i++) await createCard({ front: `f${i}`, back: `b${i}` }, now - DAY);
 	});
 

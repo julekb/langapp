@@ -1,5 +1,5 @@
-import { getRepos, type Note, type Topic } from '#lib/db/index.js';
-import { createInitialState } from '#lib/srs/index.js';
+import { addCards, type NewCard } from '#lib/cards/add.js';
+import { createRepos, getRepos, openMainDb, type Note, type Topic } from '#lib/db/index.js';
 import { formatClassDate, type ImportedTopic, type ImportedWord } from './import';
 
 export interface ApproveInput {
@@ -8,43 +8,52 @@ export interface ApproveInput {
 	/** 'paste' or a Google Doc URL. */
 	source: string;
 	classDate: number | null;
-	words: ImportedWord[];
+	/** `allowDuplicate`: the user ticked a word flagged as already in cards. */
+	words: (ImportedWord & Pick<NewCard, 'allowDuplicate'>)[];
 	topics: ImportedTopic[];
 }
 
-/** Saves the note, its cards (with initial state, tag `notes`) and topics. */
+/**
+ * Saves the note, its cards (with initial state, tag `notes`) and topics in one transaction.
+ * Words that are already cards are left out.
+ */
 export async function approveImport(input: ApproveInput, now = Date.now()): Promise<Note> {
-	const { notes, topics, cards, cardState } = await getRepos();
+	const db = await openMainDb();
 	const title = input.title.trim() || 'Untitled notes';
-	const note = await notes.create({
-		title,
-		text: input.text,
-		source: input.source,
-		class_date: input.classDate
-	});
 	const source = input.classDate !== null ? formatClassDate(input.classDate) : title;
-	for (const w of input.words) {
-		const card = await cards.create({
-			front: w.front.trim(),
-			back: w.back.trim(),
-			part_of_speech: w.part_of_speech,
-			example: w.example,
-			source,
-			tags: ['notes']
+	return db.transaction(async (tx) => {
+		const { notes, topics } = createRepos(tx);
+		const note = await notes.create({
+			title,
+			text: input.text,
+			source: input.source,
+			class_date: input.classDate
 		});
-		await cardState.save({ card_id: card.id, ...createInitialState(now) });
-	}
-	if (input.topics.length) {
-		await topics.createMany(
-			input.topics.map((t) => ({
-				name: t.name.trim(),
-				summary: t.summary,
-				examples: t.examples,
-				note_id: note.id
-			}))
+		await addCards(
+			tx,
+			input.words.map((w) => ({
+				front: w.front.trim(),
+				back: w.back.trim(),
+				part_of_speech: w.part_of_speech,
+				example: w.example,
+				source,
+				tags: ['notes'],
+				allowDuplicate: w.allowDuplicate
+			})),
+			{ now: () => now }
 		);
-	}
-	return note;
+		if (input.topics.length) {
+			await topics.createMany(
+				input.topics.map((t) => ({
+					name: t.name.trim(),
+					summary: t.summary,
+					examples: t.examples,
+					note_id: note.id
+				}))
+			);
+		}
+		return note;
+	});
 }
 
 export interface NoteRow {

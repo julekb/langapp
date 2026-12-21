@@ -1,9 +1,9 @@
 /** Conversation summary: schema, prompt, parsing, saving and adding new words as cards. */
 import { getAiProvider, validateJson, type JsonSchema } from '#lib/ai/index.js';
-import { getRepos } from '#lib/db/index.js';
-import { dedupe } from '#lib/notes/index.js';
+import { addCards, existingFronts } from '#lib/cards/add.js';
+import { markDuplicates } from '#lib/cards/duplicates.js';
+import { getRepos, openMainDb } from '#lib/db/index.js';
 import { readSettings } from '#lib/settings/index.js';
-import { createInitialState } from '#lib/srs/index.js';
 import { START_MESSAGE } from './prompts.js';
 import { finishConversation, getConversation } from './store.js';
 
@@ -133,19 +133,9 @@ export interface SummaryWordChoice extends SummaryWord {
 	duplicate: boolean;
 }
 
-/** Flags new words whose front is already a card (same rule as notes import). */
+/** Flags new words that are already cards or repeat in the list. */
 export async function markDuplicateWords(words: SummaryWord[]): Promise<SummaryWordChoice[]> {
-	const { cards } = await getRepos();
-	const marked = dedupe(
-		words.map((w) => ({ ...w, part_of_speech: '' })),
-		await cards.list()
-	);
-	return marked.map((w) => ({
-		front: w.front,
-		back: w.back,
-		example: w.example,
-		duplicate: w.duplicate
-	}));
+	return markDuplicates(words, await existingFronts(await openMainDb()));
 }
 
 /** Saves the words as cards (tag `talk`, source = conversation title) with initial state. Returns how many. */
@@ -154,27 +144,16 @@ export async function addWordsAsCards(
 	source: string,
 	now = Date.now()
 ): Promise<number> {
-	const { cards, cardState } = await getRepos();
-	const existing = await cards.list();
-	const fresh = dedupe(
-		words.map((w) => ({ ...w, part_of_speech: '' })),
-		existing
-	).filter((w) => !w.duplicate);
-	const seen = new Set<string>();
-	let added = 0;
-	for (const w of fresh) {
-		const key = w.front.trim().toLowerCase();
-		if (seen.has(key)) continue;
-		seen.add(key);
-		const card = await cards.create({
+	const { added } = await addCards(
+		await openMainDb(),
+		words.map((w) => ({
 			front: w.front.trim(),
 			back: w.back.trim(),
 			example: w.example,
 			source,
 			tags: ['talk']
-		});
-		await cardState.save({ card_id: card.id, ...createInitialState(now) });
-		added++;
-	}
-	return added;
+		})),
+		{ now: () => now }
+	);
+	return added.length;
 }

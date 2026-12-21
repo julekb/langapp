@@ -3,7 +3,8 @@ import { openTestDb, openTestDbFromBytes } from '../db/testing';
 import { createRepos } from '../db/repos';
 import { cardsToCsv, inspectBackup, isSqliteFile, restoreBackup } from './backup';
 import { detectDelimiter, parseDelimited, toCsv } from './csv';
-import { buildPreview, existingFronts, guessMapping, looksLikeHeader, saveImport } from './import';
+import { existingFronts } from '../cards/add';
+import { buildPreview, guessMapping, looksLikeHeader, saveImport } from './import';
 
 describe('parseDelimited', () => {
 	it('parses plain CSV', () => {
@@ -96,7 +97,7 @@ describe('import preview', () => {
 		expect(p.totalRows).toBe(4);
 	});
 
-	it('skips duplicates by trimmed front, sensitive to case and accents', () => {
+	it('skips duplicates ignoring case and extra spaces, keeping accents', () => {
 		const rows = [
 			['hola', 'a'],
 			[' hola ', 'b'],
@@ -110,8 +111,8 @@ describe('import preview', () => {
 			mapping: ['front', 'back'],
 			existingFronts: ['existe']
 		});
-		expect(p.cards.map((c) => c.front)).toEqual(['hola', 'Hola', 'esta', 'está']);
-		expect(p.duplicates).toBe(2);
+		expect(p.cards.map((c) => c.front)).toEqual(['hola', 'esta', 'está']);
+		expect(p.duplicates).toBe(3);
 	});
 
 	it('adds the import tag and splits a tags column', () => {

@@ -1,13 +1,8 @@
 /** Card operations for the Cards tab: they combine the card and scheduling repositories. */
-import { getRepos, type Card, type CardInput, type CardState } from '#lib/db/index.js';
+import { getRepos, openMainDb, type Card, type CardInput, type CardState } from '#lib/db/index.js';
 import { readSettings } from '#lib/settings/index.js';
-import {
-	buildQueue,
-	createInitialState,
-	endOfLocalDay,
-	startOfLocalDay,
-	type SrsCardState
-} from '#lib/srs/index.js';
+import { buildQueue, endOfLocalDay, startOfLocalDay, type SrsCardState } from '#lib/srs/index.js';
+import { addCards } from './add';
 
 export interface CardRowData {
 	card: Card;
@@ -16,12 +11,19 @@ export interface CardRowData {
 	isNew: boolean;
 }
 
-/** Create a card together with its initial scheduling state. */
-export async function createCard(input: CardInput, now = Date.now()): Promise<Card> {
-	const { cards, cardState } = await getRepos();
-	const card = await cards.create(input);
-	await cardState.save({ card_id: card.id, ...createInitialState(now) });
-	return card;
+/**
+ * Create a card together with its initial scheduling state.
+ * Returns null when the word is already a card and `allowDuplicate` is not set.
+ */
+export async function createCard(
+	input: CardInput,
+	now = Date.now(),
+	allowDuplicate = false
+): Promise<Card | null> {
+	const { added } = await addCards(await openMainDb(), [{ ...input, allowDuplicate }], {
+		now: () => now
+	});
+	return added[0] ?? null;
 }
 
 export async function updateCard(id: string, input: CardInput): Promise<Card | null> {

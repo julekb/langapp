@@ -1,7 +1,7 @@
+import { addCards } from '../cards/add';
+import { cardKey } from '../cards/duplicates';
 import type { SqlRunner } from '../db/db';
-import { createRepos } from '../db/repos';
 import type { CardInput } from '../db/types';
-import { createInitialState } from '../srs';
 
 /** Card fields a column can be mapped to. */
 export const IMPORT_FIELDS = [
@@ -95,11 +95,6 @@ export function splitTags(value: string): string[] {
 		.filter(Boolean);
 }
 
-/** Case and accent sensitive, ignoring surrounding spaces. */
-export function dedupeKey(front: string): string {
-	return front.trim();
-}
-
 export interface PreviewOptions {
 	hasHeader: boolean;
 	mapping: ColumnMapping;
@@ -111,7 +106,7 @@ export interface PreviewOptions {
 
 export function buildPreview(rows: string[][], opts: PreviewOptions): ImportPreview {
 	const seen = new Set<string>();
-	for (const f of opts.existingFronts) seen.add(dedupeKey(f));
+	for (const f of opts.existingFronts) seen.add(cardKey(f));
 	const tag = opts.tag?.trim();
 	const result: ImportPreview = { cards: [], invalid: [], duplicates: 0, totalRows: 0 };
 	const offset = opts.hasHeader ? 1 : 0;
@@ -128,7 +123,7 @@ export function buildPreview(rows: string[][], opts: PreviewOptions): ImportPrev
 		const back = values.back ?? '';
 		if (!front) return void result.invalid.push({ row, reason: 'missing front' });
 		if (!back) return void result.invalid.push({ row, reason: 'missing back' });
-		const key = dedupeKey(front);
+		const key = cardKey(front);
 		if (seen.has(key)) {
 			result.duplicates++;
 			return;
@@ -149,14 +144,8 @@ export function buildPreview(rows: string[][], opts: PreviewOptions): ImportPrev
 	return result;
 }
 
-/** Fronts of all live cards, for duplicate checks. */
-export async function existingFronts(db: SqlRunner): Promise<string[]> {
-	const rows = await db.all<{ front: string }>('SELECT front FROM cards WHERE deleted_at IS NULL');
-	return rows.map((r) => r.front);
-}
-
 /**
- * Create the cards and their initial scheduling state in one transaction.
+ * Create the cards in one transaction, leaving out words that are already cards.
  * Returns how many were created.
  */
 export async function saveImport(
@@ -164,12 +153,5 @@ export async function saveImport(
 	cards: CardInput[],
 	now: () => number = Date.now
 ): Promise<number> {
-	return db.transaction(async (tx) => {
-		const repos = createRepos(tx, { now });
-		for (const input of cards) {
-			const card = await repos.cards.create(input);
-			await repos.cardState.save({ card_id: card.id, ...createInitialState(now()) });
-		}
-		return cards.length;
-	});
+	return (await addCards(db, cards, { now })).added.length;
 }

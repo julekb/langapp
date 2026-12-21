@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { existingFronts } from '#lib/cards/add.js';
 	import { getRepos, openMainDb } from '#lib/db/index.js';
 	import {
 		FIELD_LABELS,
 		IMPORT_FIELDS,
 		buildPreview,
 		detectDelimiter,
-		existingFronts,
 		guessMapping,
 		looksLikeHeader,
 		parseDelimited,

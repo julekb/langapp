@@ -4,7 +4,6 @@ import {
 	NOTES_IMPORT_SCHEMA,
 	buildNotesImportMessage,
 	buildNotesImportSystem,
-	dedupe,
 	formatClassDate,
 	parseClassDate
 } from './import';
@@ -32,17 +31,6 @@ describe('schema', () => {
 		const ok = { title: 't', words: [], topics: [] };
 		expect(() => validateJson(ok, NOTES_IMPORT_SCHEMA)).not.toThrow();
 		expect(() => validateJson({ title: 't', words: [] }, NOTES_IMPORT_SCHEMA)).toThrow();
-	});
-});
-
-describe('dedupe', () => {
-	const w = (front: string) => ({ front, back: 'b', part_of_speech: '', example: '' });
-	it('flags fronts already in cards, ignoring case and spaces', () => {
-		const out = dedupe([w('La Casa'), w('el perro')], [{ front: '  la casa ' }]);
-		expect(out.map((x) => x.duplicate)).toEqual([true, false]);
-	});
-	it('handles no existing cards', () => {
-		expect(dedupe([w('a')], [])[0].duplicate).toBe(false);
 	});
 });
 
