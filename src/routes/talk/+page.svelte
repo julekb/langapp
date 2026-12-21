@@ -28,14 +28,20 @@
 	const requestedKind = $derived(page.url.searchParams.get('kind'));
 	let autoStarted = false;
 
-	async function start(choice: TopicChoice) {
+	/**
+	 * `replace` swaps this history entry for the chat, so Back skips the auto-start address.
+	 * Only the automatic check-in from Today uses it; a button here keeps normal history.
+	 */
+	async function start(choice: TopicChoice, replace = false) {
 		if (busy) return;
 		busy = true;
 		error = '';
 		errorSettings = false;
 		try {
 			const conv = await startConversation(choice);
-			await goto(`${resolve('/talk/chat')}?id=${encodeURIComponent(conv.id)}`);
+			await goto(`${resolve('/talk/chat')}?id=${encodeURIComponent(conv.id)}`, {
+				replaceState: replace
+			});
 		} catch (e) {
 			const info = describeTalkError(e);
 			error = info.message;
@@ -70,7 +76,7 @@
 	$effect(() => {
 		if (loaded && requestedKind === 'checkin' && !autoStarted) {
 			autoStarted = true;
-			start({ kind: 'checkin' });
+			start({ kind: 'checkin' }, true);
 		}
 	});
 </script>
