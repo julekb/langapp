@@ -50,3 +50,33 @@ export async function deleteConversation(id: string): Promise<void> {
 	const { conversations } = await getRepos();
 	await conversations.softDelete(id);
 }
+
+/** A conversation the learner can pick up again. */
+export interface OpenConversation {
+	id: string;
+	title: string;
+	/** Live messages, from both sides. */
+	messageCount: number;
+	/** Creation time of the newest live message. */
+	lastMessageAt: number;
+}
+
+/**
+ * The newest live conversation that has no summary yet and has at least one message
+ * from the learner; null when there is none. "Newest" follows `conversations.list()`.
+ */
+export async function latestOpenConversation(): Promise<OpenConversation | null> {
+	const { conversations } = await getRepos();
+	for (const c of await conversations.list()) {
+		if (c.summary !== null) continue;
+		const messages = await conversations.messages(c.id);
+		if (!messages.some((m) => m.role === 'user')) continue;
+		return {
+			id: c.id,
+			title: c.title,
+			messageCount: messages.length,
+			lastMessageAt: messages[messages.length - 1].created_at
+		};
+	}
+	return null;
+}

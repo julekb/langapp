@@ -102,3 +102,21 @@ test('Talk: finish shows summary, add a word, it appears in Cards, reopen shows 
 	await page.goto('/cards');
 	await expect(page.getByRole('link', { name: /la pizza/ })).toContainText('pizza');
 });
+
+test('Talk: check-in from Today, Back returns to Today, History keeps one chat', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.getByTestId('checkin-row').click();
+	await expect(page).toHaveURL(/\/talk\/chat\?id=/);
+	await expect(page.locator('.bubble.assistant').first()).toContainText(
+		'Hola, ¿de qué quieres hablar?'
+	);
+
+	await page.goBack();
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByTestId('checkin-row')).toBeVisible();
+
+	await page.goto('/talk/history');
+	await expect(page.getByTestId('history').locator('li')).toHaveCount(1);
+});
