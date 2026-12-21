@@ -340,7 +340,7 @@
 		color: var(--primary-text);
 	}
 	.error {
-		color: #b3261e;
+		color: var(--danger);
 		margin: 4px 0;
 	}
 	button:disabled {

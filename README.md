@@ -90,6 +90,7 @@ Pushing to `main` runs `.github/workflows/deploy.yml` (lint, check, unit tests, 
 - SvelteKit 3: config is in `vite.config.ts`; import app code with `#lib/...` (not `$lib`). Resolve links with `resolve()` from `$app/paths`.
 - Static SPA (`ssr = false`); `build/404.html` is a copy of the shell for GitHub Pages.
 - The service worker (`src/service-worker/`) precaches the build so the app opens offline.
+- Shared UI is in `src/lib/components/ui/` (each file starts with how to use it); colour names and shared classes are in `src/routes/layout.css`. Routes listed in `FULL_SCREEN` in `src/routes/+layout.svelte` have no tab bar.
 
 ## Local database (`src/lib/db/`)
 
