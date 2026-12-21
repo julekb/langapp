@@ -2,7 +2,7 @@
 
 Spanish flashcard PWA (FSRS reviews, SQLite in the browser, synced through Google Drive). Live at https://julekb.github.io/langapp/.
 
-Plans: [docs/plan-v2.md](docs/plan-v2.md) and [docs/mvp-task-plan.md](docs/mvp-task-plan.md).
+Plans: [docs/plan-v2.md](docs/plan-v2.md), [docs/refactor-plan.md](docs/refactor-plan.md) and [docs/mvp-task-plan.md](docs/mvp-task-plan.md).
 
 ## Run locally
 
