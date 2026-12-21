@@ -76,21 +76,22 @@ export async function mergeInto(local: SqlRunner, remote: SqlRunner): Promise<Me
 	return { changed };
 }
 
-/** Number of rows in all synced tables (0 means a fresh device). */
-export async function countRows(db: SqlRunner): Promise<number> {
-	let total = 0;
-	for (const { table } of SYNC_TABLES) {
-		total += (await db.all<{ n: number }>(`SELECT count(*) AS n FROM ${table}`))[0].n;
+/**
+ * A short text that changes whenever a synced row is added, edited or removed.
+ * Two databases with the same rows have the same digest, whatever their clocks
+ * say. '' means there are no rows.
+ */
+export async function contentDigest(db: SqlRunner): Promise<string> {
+	let text = '';
+	for (const { table, key, appendOnly } of SYNC_TABLES) {
+		// Every edit sets a new `updated_at`, so key and time identify a row's content.
+		const row = appendOnly ? key : `${key} || ' ' || updated_at`;
+		const [{ rows }] = await db.all<{ rows: string | null }>(
+			`SELECT group_concat(${row}, char(10) ORDER BY ${key}) AS rows FROM ${table}`
+		);
+		if (rows !== null) text += `${table}\n${rows}\n`;
 	}
-	return total;
-}
-
-/** True when anything was written at or after `since` (epoch ms). */
-export async function hasChangesSince(db: SqlRunner, since: number): Promise<boolean> {
-	for (const { table } of SYNC_TABLES) {
-		const col = table === 'review_logs' ? 'reviewed_at' : 'updated_at';
-		const rows = await db.all(`SELECT 1 FROM ${table} WHERE ${col} >= ? LIMIT 1`, [since]);
-		if (rows.length) return true;
-	}
-	return false;
+	if (!text) return '';
+	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+	return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
 }

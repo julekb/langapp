@@ -2,8 +2,7 @@ import { describe, log, logWarn } from '../debug/log';
 import type { Db, SqlRunner } from '../db/db';
 import type { DriveClient, DriveFileMeta } from '../google/drive';
 import { isGoogleError } from '../google/errors';
-import { restoreBackup } from '../transfer/backup';
-import { countRows, hasChangesSince, mergeInto } from './merge';
+import { contentDigest, mergeInto } from './merge';
 
 export type SyncStatus =
 	| { kind: 'idle' }
@@ -18,8 +17,8 @@ export const MAX_TRIES = 3;
 
 const META_VERSION = 'sync_drive_version';
 const META_SYNCED_AT = 'sync_last_synced_at';
-/** Local time when the last upload started; later writes still need uploading. */
-const META_MARKER = 'sync_upload_marker';
+/** `contentDigest` of what Drive holds; a different local digest means there is something to upload. */
+const META_DIGEST = 'sync_digest';
 
 export interface SyncMeta {
 	get(key: string): Promise<string | null>;
@@ -65,37 +64,37 @@ export function createSyncEngine(options: SyncEngineOptions) {
 		const remote: DriveFileMeta | null = await drive.find();
 		const seen = await meta.get(META_VERSION);
 
+		// Always taken before the export: an edit made in between is then uploaded and
+		// still counts as local, which costs one extra upload but never loses the edit.
+		let digest: string;
 		if (!remote) {
+			digest = await contentDigest(db);
 			const created = await drive.create(await options.exportBytes());
-			await finish(created, startedAt);
+			await finish(created.version, digest, startedAt);
 			return true;
 		}
 
 		let dirty: boolean;
 		if (remote.version !== seen) {
-			const bytes = await drive.download(remote.id);
-			if ((await countRows(db)) === 0) {
-				// New device: take the remote file as it is.
-				await restoreBackup(db, bytes, options.openFromBytes);
-				dirty = false;
-			} else {
-				const other = await options.openFromBytes(bytes);
-				try {
-					await mergeInto(db, other);
-					// Merge the other way into the throwaway copy: any change there means
-					// the remote file is missing something we have.
-					dirty = (await mergeInto(other, db)).changed > 0;
-				} finally {
-					await other.close();
-				}
+			// On a new device this takes every row as it is, with its original dates.
+			const other = await options.openFromBytes(await drive.download(remote.id));
+			try {
+				await mergeInto(db, other);
+				// Merge the other way into the throwaway copy: any change there means
+				// the remote file is missing something we have.
+				dirty = (await mergeInto(other, db)).changed > 0;
+				// The copy, not `db`, which may have been edited since it was compared.
+				digest = await contentDigest(other);
+			} finally {
+				await other.close();
 			}
 		} else {
-			const marker = Number((await meta.get(META_MARKER)) ?? 0);
-			dirty = await hasChangesSince(db, marker);
+			digest = await contentDigest(db);
+			dirty = digest !== (await storedDigest());
 		}
 
 		if (!dirty) {
-			await meta.set(META_SYNCED_AT, String(startedAt));
+			await finish(remote.version, digest, startedAt);
 			return true;
 		}
 
@@ -104,13 +103,16 @@ export function createSyncEngine(options: SyncEngineOptions) {
 		if (latest.version !== remote.version) return false;
 
 		const uploaded = await drive.update(remote.id, await options.exportBytes());
-		await finish(uploaded, startedAt);
+		await finish(uploaded.version, digest, startedAt);
 		return true;
 	}
 
-	async function finish(uploaded: DriveFileMeta, startedAt: number) {
-		await meta.set(META_VERSION, uploaded.version);
-		await meta.set(META_MARKER, String(startedAt));
+	const storedDigest = async () => (await meta.get(META_DIGEST)) ?? '';
+
+	/** Remember what Drive holds now. */
+	async function finish(version: string, digest: string, startedAt: number) {
+		await meta.set(META_VERSION, version);
+		await meta.set(META_DIGEST, digest);
 		await meta.set(META_SYNCED_AT, String(startedAt));
 	}
 
@@ -165,7 +167,7 @@ export function createSyncEngine(options: SyncEngineOptions) {
 		},
 		/** Local changes not yet uploaded to Drive (they wait here until the next sync). */
 		async hasLocalChanges(): Promise<boolean> {
-			return hasChangesSince(db, Number((await meta.get(META_MARKER)) ?? 0));
+			return (await contentDigest(db)) !== (await storedDigest());
 		},
 		/** Sync now. Calls made while a sync runs share it. Never throws. */
 		sync(): Promise<SyncResult> {
