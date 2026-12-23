@@ -4,7 +4,8 @@ export const AI_TASKS = [
 	'writingCorrection',
 	'conversation',
 	'conversationSummary',
-	'checkIn'
+	'checkIn',
+	'findDuplicates'
 ] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
@@ -23,7 +24,8 @@ export const DEFAULT_MODELS: Record<AiTask, AiModel> = {
 	writingCorrection: 'claude-sonnet-5-6',
 	conversation: 'claude-haiku-5-5',
 	conversationSummary: 'claude-haiku-5-5',
-	checkIn: 'claude-haiku-5-5'
+	checkIn: 'claude-haiku-5-5',
+	findDuplicates: 'claude-sonnet-5-6'
 };
 
 /** The model used by `testKey()`. */

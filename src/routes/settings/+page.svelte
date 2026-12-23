@@ -100,7 +100,8 @@
 		writingCorrection: 'Writing corrections',
 		conversation: 'Conversation',
 		conversationSummary: 'Conversation summary',
-		checkIn: 'Check-in'
+		checkIn: 'Check-in',
+		findDuplicates: 'Find duplicates'
 	};
 
 	let folder = $state<DriveFolder | null>(null);

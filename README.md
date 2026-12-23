@@ -61,7 +61,7 @@ Review uses the whole screen (no tab bar). Undo (button or `U`) takes back grade
 
 ## AI
 
-All AI code is in `src/lib/ai/` and is the only place that imports `@anthropic-ai/sdk` (Claude is the only provider). The API key is pasted in Settings and kept in `local_meta` (this device only, never synced); model choices per task (`aiModel.<task>`) and `aiProvider` are synced settings. Defaults: notes import and writing correction use `claude-sonnet-5-6`, writing exercises use `claude-haiku-5-5`.
+All AI code is in `src/lib/ai/` and is the only place that imports `@anthropic-ai/sdk` (Claude is the only provider). The API key is pasted in Settings and kept in `local_meta` (this device only, never synced); model choices per task (`aiModel.<task>`) and `aiProvider` are synced settings. Defaults: notes import, writing correction and finding duplicates use `claude-sonnet-5-6`, writing exercises use `claude-haiku-5-5`.
 
 ```ts
 const ai = await getAiProvider(); // throws AiError('no-key') without a key
@@ -74,6 +74,10 @@ Faking the provider (no real API calls in tests):
 
 - Unit tests: `setAiProviderForTests(fake)` (and `setAiProviderForTests(null)` to restore).
 - Playwright: `page.addInitScript(() => { window.__langappFakeAi = { complete: async () => ..., stream: async function* () { ... } }; })`. The hook is only honoured in dev and when built with `VITE_E2E=1` (the Playwright config does this), never in the deployed build.
+
+## Duplicate cards
+
+Cards, Find duplicates sends the front and back of every card to Claude (300 per request) and shows groups that teach the same word twice. You pick the card to keep in each group, then remove the rest in one go, with Undo. The kept card gets the best review progress of the group, all tags, and any example, pronunciation or part of speech it was missing. "Not duplicates" is remembered (synced setting `notDuplicates`). If Claude can't be reached, cards with the same front are still shown. Code: `find-duplicates.ts` and `merge-duplicates.ts` in `src/lib/cards/`.
 
 ## Talk (conversation)
 

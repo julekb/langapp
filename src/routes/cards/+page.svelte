@@ -137,6 +137,10 @@
 		{/if}
 	</div>
 
+	{#if total > 1}
+		<a class="duplicates" href={resolve('/cards/duplicates')}>Find duplicates</a>
+	{/if}
+
 	{#if error}
 		<p role="alert">Could not load cards: {error}</p>
 	{:else if loaded && shown.length === 0}
@@ -239,6 +243,14 @@
 	}
 	.filters {
 		margin: 10px 0 4px;
+	}
+	.duplicates {
+		align-self: flex-start;
+		display: flex;
+		align-items: center;
+		min-height: 44px;
+		font-size: 15px;
+		color: var(--text-secondary);
 	}
 	.filters :global(.tag) {
 		display: flex;
