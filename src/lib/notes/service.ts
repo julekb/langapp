@@ -1,13 +1,12 @@
 import { addCards, type NewCard } from '#lib/cards/add.js';
 import { createRepos, getRepos, openMainDb, type Note, type Topic } from '#lib/db/index.js';
-import { formatClassDate, type ImportedTopic, type ImportedWord } from './import';
+import type { ImportedTopic, ImportedWord } from './import';
 
 export interface ApproveInput {
 	title: string;
 	text: string;
 	/** 'paste' or a Google Doc URL. */
 	source: string;
-	classDate: number | null;
 	/** `allowDuplicate`: the user ticked a word flagged as already in cards. */
 	words: (ImportedWord & Pick<NewCard, 'allowDuplicate'>)[];
 	topics: ImportedTopic[];
@@ -20,14 +19,12 @@ export interface ApproveInput {
 export async function approveImport(input: ApproveInput, now = Date.now()): Promise<Note> {
 	const db = await openMainDb();
 	const title = input.title.trim() || 'Untitled notes';
-	const source = input.classDate !== null ? formatClassDate(input.classDate) : title;
 	return db.transaction(async (tx) => {
 		const { notes, topics } = createRepos(tx);
 		const note = await notes.create({
 			title,
 			text: input.text,
-			source: input.source,
-			class_date: input.classDate
+			source: input.source
 		});
 		await addCards(
 			tx,
@@ -36,7 +33,7 @@ export async function approveImport(input: ApproveInput, now = Date.now()): Prom
 				back: w.back.trim(),
 				part_of_speech: w.part_of_speech,
 				example: w.example,
-				source,
+				source: title,
 				tags: ['notes'],
 				allowDuplicate: w.allowDuplicate
 			})),

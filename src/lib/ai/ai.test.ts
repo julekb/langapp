@@ -103,6 +103,8 @@ describe('complete', () => {
 		const p = await provider();
 		create.mockResolvedValue(reply('', 'refusal'));
 		await expect(call(p)).rejects.toMatchObject({ code: 'refusal' });
+		create.mockResolvedValue(reply('{"title":"T","words":[]}', 'schema_enforcement_failed'));
+		await expect(call(p, SCHEMA)).rejects.toMatchObject({ code: 'bad-output' });
 		create.mockResolvedValue(reply('{"title"', 'max_tokens'));
 		await expect(call(p, SCHEMA)).rejects.toMatchObject({ code: 'too-long' });
 	});
@@ -135,14 +137,14 @@ describe('getAiProvider', () => {
 	});
 
 	it('uses the chosen model per task', async () => {
-		await setModel(repos, 'writingExercise', 'claude-opus-5-5');
+		await setModel(repos, 'writingExercise', 'claude-opus-5-6');
 		create.mockResolvedValue(reply('x'));
 		const p = await provider();
 		await p.complete({ task: 'writingExercise', system: '', messages: [] });
 		await p.complete({ task: 'notesImport', system: '', messages: [] });
 		expect(create.mock.calls.map((c) => (c[0] as { model: string }).model)).toEqual([
-			'claude-opus-5-5',
-			'claude-sonnet-5-5'
+			'claude-opus-5-6',
+			'claude-sonnet-5-6'
 		]);
 	});
 
@@ -165,9 +167,16 @@ describe('models', () => {
 		expect(await getModel(repos, 'notesImport')).toBe('claude-haiku-5-5');
 		expect(await repos.settings.get('aiModel.notesImport')).toBe('claude-haiku-5-5');
 		// invalid input saves the default; an invalid stored value reads as the default
-		expect(await setModel(repos, 'notesImport', 'gpt-4')).toBe('claude-sonnet-5-5');
+		expect(await setModel(repos, 'notesImport', 'gpt-4')).toBe('claude-sonnet-5-6');
 		await repos.settings.set('aiModel.writingCorrection', 'bogus');
-		expect(await getModel(repos, 'writingCorrection')).toBe('claude-sonnet-5-5');
+		expect(await getModel(repos, 'writingCorrection')).toBe('claude-sonnet-5-6');
+	});
+
+	it('moves a saved older model to its newer version', async () => {
+		await repos.settings.set('aiModel.notesImport', 'claude-opus-5-5');
+		await repos.settings.set('aiModel.checkIn', 'claude-sonnet-5-5');
+		expect(await getModel(repos, 'notesImport')).toBe('claude-opus-5-6');
+		expect(await getModel(repos, 'checkIn')).toBe('claude-sonnet-5-6');
 	});
 
 	it('provider name is claude only', async () => {

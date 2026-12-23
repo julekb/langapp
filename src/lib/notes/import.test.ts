@@ -4,8 +4,7 @@ import {
 	NOTES_IMPORT_SCHEMA,
 	buildNotesImportMessage,
 	buildNotesImportSystem,
-	formatClassDate,
-	parseClassDate
+	formatClassDate
 } from './import';
 
 describe('buildNotesImportSystem', () => {
@@ -17,6 +16,14 @@ describe('buildNotesImportSystem', () => {
 		for (const k of ['title', 'words', 'part_of_speech', 'topics', 'examples']) {
 			expect(s).toContain(k);
 		}
+	});
+
+	it('adds the extra instructions only when there are some', () => {
+		const base = buildNotesImportSystem({ nativeLanguage: 'pl' });
+		expect(buildNotesImportSystem({ nativeLanguage: 'pl', instructions: '  ' })).toBe(base);
+		const s = buildNotesImportSystem({ nativeLanguage: 'pl', instructions: ' Only verbs \n' });
+		expect(s.startsWith(base)).toBe(true);
+		expect(s.endsWith('\nOnly verbs')).toBe(true);
 	});
 });
 
@@ -35,10 +42,7 @@ describe('schema', () => {
 });
 
 describe('class date', () => {
-	it('round-trips', () => {
-		const ms = parseClassDate('2026-12-16')!;
-		expect(formatClassDate(ms)).toBe('2026-12-16');
-		expect(parseClassDate('')).toBeNull();
-		expect(parseClassDate('nope')).toBeNull();
+	it('formats the date of older notes', () => {
+		expect(formatClassDate(new Date(2026, 11, 16).getTime())).toBe('2026-12-16');
 	});
 });

@@ -6,6 +6,7 @@ import {
 	AI_TASKS,
 	DEFAULT_MODELS,
 	DEFAULT_PROVIDER,
+	REPLACED_MODELS,
 	type AiModel,
 	type AiProviderName,
 	type AiTask
@@ -19,10 +20,16 @@ type SettingsRepos = Pick<Repos, 'settings'>;
 export const isAiModel = (v: unknown): v is AiModel =>
 	(AI_MODELS as readonly unknown[]).includes(v);
 
+/** A known model id, with a replaced id moved to its newer version. Null for anything else. */
+function currentModel(v: unknown): AiModel | null {
+	if (isAiModel(v)) return v;
+	return typeof v === 'string' && Object.hasOwn(REPLACED_MODELS, v) ? REPLACED_MODELS[v] : null;
+}
+
 /** The model for `task`; the default when nothing valid is stored. */
 export async function getModel(repos: SettingsRepos, task: AiTask): Promise<AiModel> {
 	const stored = await repos.settings.get<unknown>(modelSettingKey(task));
-	return isAiModel(stored) ? stored : DEFAULT_MODELS[task];
+	return currentModel(stored) ?? DEFAULT_MODELS[task];
 }
 
 /** Models for all tasks. */
@@ -39,7 +46,7 @@ export async function setModel(
 	task: AiTask,
 	model: unknown
 ): Promise<AiModel> {
-	const clean = isAiModel(model) ? model : DEFAULT_MODELS[task];
+	const clean = currentModel(model) ?? DEFAULT_MODELS[task];
 	await repos.settings.set(modelSettingKey(task), clean);
 	return clean;
 }

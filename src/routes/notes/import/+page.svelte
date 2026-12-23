@@ -12,7 +12,6 @@
 		buildNotesImportSystem,
 		joinNotesText,
 		noteSourceFor,
-		parseClassDate,
 		type ImportedTopic,
 		type NotesImportResult
 	} from '#lib/notes/index.js';
@@ -31,7 +30,7 @@
 	}
 
 	let text = $state('');
-	let classDate = $state('');
+	let instructions = $state('');
 	let docLink = $state('');
 	/** The doc link the notes text was fetched from (null when typed or pasted). */
 	let fetchedLink = $state<string | null>(null);
@@ -65,7 +64,8 @@
 				system: buildNotesImportSystem({
 					nativeLanguage: settings.nativeLanguage,
 					targetLanguage: settings.language,
-					level: settings.level
+					level: settings.level,
+					instructions
 				}),
 				messages: [{ role: 'user', content: buildNotesImportMessage(text) }],
 				schema: NOTES_IMPORT_SCHEMA
@@ -119,7 +119,6 @@
 				title,
 				text,
 				source: noteSourceFor(fetchedLink),
-				classDate: parseClassDate(classDate),
 				words: words
 					.filter((w) => w.selected && w.front.trim() && w.back.trim())
 					// Ticking a word flagged "already in cards" means: add it anyway.
@@ -164,8 +163,11 @@
 			<textarea rows="10" bind:value={text} placeholder="Paste your class notes here"></textarea>
 		</label>
 		<label class="field">
-			<span>Class date (optional)</span>
-			<input type="date" bind:value={classDate} />
+			<span>Instructions for Claude (optional)</span>
+			<textarea
+				rows="3"
+				bind:value={instructions}
+				placeholder="For example: only add verbs, use short example sentences"></textarea>
 		</label>
 		<button class="primary full" disabled={!text.trim() || loading} onclick={runImport}>
 			{loading ? 'Importing…' : 'Import'}
@@ -244,8 +246,7 @@
 	}
 	textarea,
 	input[type='text'],
-	input[type='url'],
-	input[type='date'] {
+	input[type='url'] {
 		width: 100%;
 		font: inherit;
 		min-height: 44px;

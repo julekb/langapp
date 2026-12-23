@@ -18,7 +18,10 @@ const result = {
 test('import notes with the fake AI, review, approve and see the note', async ({ page }) => {
 	await page.addInitScript((r) => {
 		window.__langappFakeAi = {
-			complete: async () => r as never
+			complete: async (options) => {
+				window.name = options.system;
+				return r as never;
+			}
 		};
 	}, result);
 
@@ -34,11 +37,12 @@ test('import notes with the fake AI, review, approve and see the note', async ({
 	await page.getByRole('link', { name: /From class notes/ }).click();
 	await expect(page.getByRole('heading', { name: 'Import notes' })).toBeVisible();
 	await page.getByLabel('Notes').fill('la casa, el perro. Ser vs estar.');
-	await page.getByLabel('Class date').fill('2026-12-16');
+	await page.getByLabel('Instructions for Claude').fill('Only everyday words');
 	await page.getByRole('button', { name: 'Import' }).click();
 
 	// Review
 	await expect(page.getByText('already in cards')).toBeVisible();
+	expect(await page.evaluate(() => window.name)).toContain('Only everyday words');
 	await expect(page.getByLabel('Include word 1')).not.toBeChecked();
 	await expect(page.getByLabel('Include word 2')).toBeChecked();
 	await expect(page.getByLabel('Include topic 1')).toBeChecked();
@@ -48,7 +52,7 @@ test('import notes with the fake AI, review, approve and see the note', async ({
 	// Notes list
 	await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible();
 	const noteLink = page.getByRole('link', { name: /Clase del 16 de diciembre/ });
-	await expect(noteLink).toContainText('2026-12-16 · 1 topic');
+	await expect(noteLink).toContainText('1 topic');
 	await noteLink.click();
 	await expect(page.getByRole('heading', { name: 'Ser vs estar' })).toBeVisible();
 

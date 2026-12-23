@@ -104,10 +104,12 @@ function summary(res: Anthropic.Message): string {
 	);
 }
 
-/** The text of a reply. Throws `AiError` on a refusal or a cut-off reply. */
+/** The text of a reply. Throws `AiError` on a refusal, a cut-off reply or a schema failure. */
 function replyText(res: Anthropic.Message): string {
 	if (res.stop_reason === 'refusal') throw new AiError('refusal');
 	if (res.stop_reason === 'max_tokens') throw new AiError('too-long');
+	// The 5.6 models can stop like this when the output never matched the schema.
+	if ((res.stop_reason as string) === 'schema_enforcement_failed') throw new AiError('bad-output');
 	return res.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 }
 

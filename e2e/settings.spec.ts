@@ -95,15 +95,15 @@ test('AI section: a rejected key shows the error message', async ({ page }) => {
 
 test('AI section: changing a model saves it per task', async ({ page }) => {
 	await page.goto('/settings');
-	await expect(page.getByLabel('Notes import')).toHaveValue('claude-sonnet-5-5');
+	await expect(page.getByLabel('Notes import')).toHaveValue('claude-sonnet-5-6');
 	await expect(page.getByLabel('Writing exercises')).toHaveValue('claude-haiku-5-5');
-	await expect(page.getByLabel('Writing corrections')).toHaveValue('claude-sonnet-5-5');
+	await expect(page.getByLabel('Writing corrections')).toHaveValue('claude-sonnet-5-6');
 
-	await page.getByLabel('Notes import').selectOption('claude-opus-5-5');
+	await page.getByLabel('Notes import').selectOption('claude-opus-5-6');
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
 	await page.reload();
-	await expect(page.getByLabel('Notes import')).toHaveValue('claude-opus-5-5');
+	await expect(page.getByLabel('Notes import')).toHaveValue('claude-opus-5-6');
 	await expect(page.getByLabel('Writing exercises')).toHaveValue('claude-haiku-5-5');
 });
 
@@ -113,11 +113,11 @@ test('AI section: pickers for conversation tasks render and save', async ({ page
 	await expect(page.getByLabel('Conversation summary', { exact: true })).toBeVisible();
 	await expect(page.getByLabel('Check-in', { exact: true })).toBeVisible();
 
-	await page.getByLabel('Check-in', { exact: true }).selectOption('claude-sonnet-5-5');
+	await page.getByLabel('Check-in', { exact: true }).selectOption('claude-sonnet-5-6');
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
 	await page.reload();
-	await expect(page.getByLabel('Check-in', { exact: true })).toHaveValue('claude-sonnet-5-5');
+	await expect(page.getByLabel('Check-in', { exact: true })).toHaveValue('claude-sonnet-5-6');
 });
 
 test('Voice section: save each option and keep it after reload', async ({ page }) => {

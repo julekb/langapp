@@ -61,7 +61,7 @@ Review uses the whole screen (no tab bar). Undo (button or `U`) takes back grade
 
 ## AI
 
-All AI code is in `src/lib/ai/` and is the only place that imports `@anthropic-ai/sdk` (Claude is the only provider). The API key is pasted in Settings and kept in `local_meta` (this device only, never synced); model choices per task (`aiModel.<task>`) and `aiProvider` are synced settings. Defaults: notes import and writing correction use `claude-sonnet-5-5`, writing exercises use `claude-haiku-5-5`.
+All AI code is in `src/lib/ai/` and is the only place that imports `@anthropic-ai/sdk` (Claude is the only provider). The API key is pasted in Settings and kept in `local_meta` (this device only, never synced); model choices per task (`aiModel.<task>`) and `aiProvider` are synced settings. Defaults: notes import and writing correction use `claude-sonnet-5-6`, writing exercises use `claude-haiku-5-5`.
 
 ```ts
 const ai = await getAiProvider(); // throws AiError('no-key') without a key
