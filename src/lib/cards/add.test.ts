@@ -88,7 +88,6 @@ describe('callers', () => {
 		title: 'T',
 		text: 'x',
 		source: 'paste',
-		classDate: null,
 		words,
 		topics: [{ name: 'Ser', summary: '', examples: [] }]
 	});

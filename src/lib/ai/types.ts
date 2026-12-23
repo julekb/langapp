@@ -8,13 +8,19 @@ export const AI_TASKS = [
 ] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
-export const AI_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
+export const AI_MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'] as const;
 export type AiModel = (typeof AI_MODELS)[number];
 
+/** Older ids that may still be saved in settings, and the model that replaced each. */
+export const REPLACED_MODELS: Readonly<Record<string, AiModel>> = {
+	'claude-opus-5-5': 'claude-opus-5-6',
+	'claude-sonnet-5-5': 'claude-sonnet-5-6'
+};
+
 export const DEFAULT_MODELS: Record<AiTask, AiModel> = {
-	notesImport: 'claude-sonnet-5-5',
+	notesImport: 'claude-sonnet-5-6',
 	writingExercise: 'claude-haiku-5-5',
-	writingCorrection: 'claude-sonnet-5-5',
+	writingCorrection: 'claude-sonnet-5-6',
 	conversation: 'claude-haiku-5-5',
 	conversationSummary: 'claude-haiku-5-5',
 	checkIn: 'claude-haiku-5-5'

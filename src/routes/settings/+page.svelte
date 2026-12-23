@@ -489,8 +489,11 @@
 			<summary>Google Cloud setup for Doc import</summary>
 			<ol>
 				<li>
-					Open console.cloud.google.com and pick your langapp project. APIs &amp; Services, Library,
-					search <b>Google Docs API</b>, Enable.
+					Open <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer">
+						console.cloud.google.com
+					</a>
+					and pick your langapp project. APIs &amp; Services, Library, search
+					<b>Google Docs API</b>, Enable.
 				</li>
 				<li>
 					Google Auth Platform (OAuth consent screen), Data access, Add or remove scopes. Tick

@@ -64,8 +64,11 @@ export function buildNotesImportSystem(opts: {
 	nativeLanguage: string;
 	targetLanguage?: string;
 	level?: string;
+	/** The learner's own wishes for this import, e.g. "only verbs". */
+	instructions?: string;
 }): string {
 	const native = languageName(opts.nativeLanguage);
+	const instructions = opts.instructions?.trim();
 	const target = languageName(opts.targetLanguage ?? 'es-ES');
 	return [
 		`You help a language learner turn their class notes into study material.`,
@@ -75,7 +78,13 @@ export function buildNotesImportSystem(opts: {
 		`- title: a short title for the class or notes.`,
 		`- words: vocabulary worth memorising. front is the ${target} word or phrase (with the article for nouns), back is its meaning in ${native}, part_of_speech is a short label (noun, verb, adjective, phrase...), example is one short ${target} sentence using it. Skip duplicates and trivial words.`,
 		`- topics: grammar points or themes covered. name is short, summary is 1-3 sentences explained in ${native}, examples are ${target} sentences.`,
-		`Use empty strings or empty arrays when something is not in the notes. Do not invent content that the notes do not support.`
+		`Use empty strings or empty arrays when something is not in the notes. Do not invent content that the notes do not support.`,
+		...(instructions
+			? [
+					`The learner added these instructions for this import. Follow them over the defaults above, but keep the same JSON shape:`,
+					instructions
+				]
+			: [])
 	].join('\n');
 }
 
@@ -83,14 +92,7 @@ export function buildNotesImportMessage(text: string): string {
 	return `Class notes:\n\n${text.trim()}`;
 }
 
-/** "2026-12-16" (from an `<input type="date">`) to local midnight epoch ms, or null. */
-export function parseClassDate(value: string): number | null {
-	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-	if (!m) return null;
-	const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-	return Number.isNaN(d.getTime()) ? null : d.getTime();
-}
-
+/** Notes imported before 0.5.1 can have a class date. */
 export function formatClassDate(ms: number): string {
 	const d = new Date(ms);
 	const p = (n: number) => String(n).padStart(2, '0');
