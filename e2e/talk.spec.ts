@@ -210,10 +210,16 @@ test('Talk: ideas start in one tap, the open chat can be continued', async ({ pa
 
 test('Talk: a correction shows under the message and its marks never show', async ({ page }) => {
 	await page.addInitScript(() => {
-		const w = window as unknown as { __langappFakeAi: unknown; __next: () => void };
+		const w = window as unknown as { __langappFakeAi: unknown; __next: () => boolean };
 		let n = 0;
-		let release: () => void = () => {};
-		w.__next = () => release();
+		let release: (() => void) | null = null;
+		// False while the reply is not paused yet.
+		w.__next = () => {
+			if (!release) return false;
+			release();
+			release = null;
+			return true;
+		};
 		const pause = () => new Promise<void>((r) => (release = r));
 		w.__langappFakeAi = {
 			async complete() {
@@ -232,7 +238,8 @@ test('Talk: a correction shows under the message and its marks never show', asyn
 			}
 		};
 	});
-	const next = () => page.evaluate(() => (window as unknown as { __next: () => void }).__next());
+	const next = () =>
+		page.waitForFunction(() => (window as unknown as { __next: () => boolean }).__next());
 	await page.goto('/talk');
 	await page.getByLabel('What do you want to talk about?').fill('ordering food');
 	await page.getByRole('button', { name: 'Start', exact: true }).click();

@@ -29,6 +29,11 @@ test('debug log records errors and can be copied', async ({ page, context }) => 
 	expect(text).toContain('langapp debug log');
 	expect(text).toContain('test crash');
 
+	// Opening the database is logged late: wait for it, or it lands in the cleared log.
+	await page.waitForFunction(() => {
+		const saved = localStorage.getItem('langapp.debugLog') ?? '';
+		return saved.lastIndexOf('Opened:') > saved.lastIndexOf('App started');
+	});
 	await page.getByRole('button', { name: 'Clear' }).click();
 	await expect(log.locator('li')).toHaveCount(0);
 });
