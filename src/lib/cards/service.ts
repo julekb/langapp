@@ -53,15 +53,14 @@ export async function listCardRows(
 	tag: string,
 	now = Date.now()
 ): Promise<CardRowData[]> {
-	const { cards, cardState, cardStateBack } = await getRepos();
-	const [list, fronts, backs] = await Promise.all([
+	const { cards, cardState } = await getRepos();
+	const [list, states] = await Promise.all([
 		cards.list({ search: search || undefined, tag: tag || undefined }),
-		cardState.listAll(),
-		cardStateBack.listAll()
+		cardState.listAll()
 	]);
-	const byId = new Map(fronts.map((s) => [s.card_id, s]));
+	const byId = new Map(states.filter((s) => s.side === 'front').map((s) => [s.card_id, s]));
 	// The side that is due first counts; a side never reviewed does not, once the other one was.
-	for (const back of backs) {
+	for (const back of states.filter((s) => s.side === 'back')) {
 		const front = byId.get(back.card_id);
 		if (!front || (back.state !== 0 && (front.state === 0 || back.due < front.due)))
 			byId.set(back.card_id, back);

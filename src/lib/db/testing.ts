@@ -1,7 +1,7 @@
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { Db } from './db';
 import { SqliteHost } from './host';
-import { migrate } from './migrations';
+import { migrate, MIGRATIONS } from './migrations';
 
 let hostPromise: Promise<SqliteHost> | null = null;
 
@@ -24,13 +24,26 @@ function dbFor(host: SqliteHost, handle: number): Db {
 	);
 }
 
-/** A fresh, migrated in-memory database. */
-export async function openTestDb(): Promise<Db> {
+async function openEmptyDb(): Promise<Db> {
 	const sqlite3 = await sqlite3InitModule();
 	const host = new SqliteHost(sqlite3);
 	const { handle } = await host.openMain({ persist: false });
-	const db = dbFor(host, handle);
+	return dbFor(host, handle);
+}
+
+/** A fresh, migrated in-memory database. */
+export async function openTestDb(): Promise<Db> {
+	const db = await openEmptyDb();
 	await migrate(db);
+	return db;
+}
+
+/** An empty database as an older version of the app left it. Fill it with SQL, not with repos. */
+export async function openOldTestDb(version: number): Promise<Db> {
+	const db = await openEmptyDb();
+	await db.exec('CREATE TABLE local_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+	for (const sql of MIGRATIONS.slice(0, version)) await db.exec(sql);
+	await db.run("INSERT INTO local_meta VALUES ('schema_version', ?)", [String(version)]);
 	return db;
 }
 

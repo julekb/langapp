@@ -15,7 +15,7 @@
 				example: `Ejemplo ${i}`,
 				source: 'From your class on 16 Dec'
 			});
-			await cardState.save({ card_id: card.id, ...createInitialState(now) });
+			await cardState.save({ card_id: card.id, side: 'front', ...createInitialState(now) });
 		}
 		await refresh();
 	}

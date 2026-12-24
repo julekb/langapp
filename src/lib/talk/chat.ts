@@ -1,7 +1,6 @@
 /** Chat operations for the Talk tab: topic material, start, send and stream. */
 import { getAiProvider, type AiMessage } from '#lib/ai/index.js';
 import { getRepos, type Conversation, type ConversationMessage } from '#lib/db/index.js';
-import { formatClassDate } from '#lib/notes/index.js';
 import { todayQueueFrom } from '#lib/review/session.js';
 import { readSettings } from '#lib/settings/index.js';
 import { loadCheckinMaterial } from './checkin.js';
@@ -36,11 +35,7 @@ async function dueWords(repos: Repos, now: number): Promise<Word[]> {
 async function noteWords(repos: Repos, noteId: string): Promise<{ words: Word[]; label: string }> {
 	const note = await repos.notes.get(noteId);
 	if (!note) return { words: [], label: '' };
-	const sources = new Set([note.title]);
-	if (note.class_date !== null) sources.add(formatClassDate(note.class_date));
-	const cards = await repos.cards.list({ tag: 'notes' });
-	const words = cards
-		.filter((c) => sources.has(c.source))
+	const words = (await repos.cards.listByNote(noteId))
 		.slice(0, MAX_WORDS)
 		.map((c) => ({ front: c.front, back: c.back }));
 	return { words, label: note.title };

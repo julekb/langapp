@@ -59,10 +59,6 @@ export function vocabStats(
 
 export async function loadVocabStats(db: SqlRunner, now: number): Promise<VocabStats> {
 	const repos = createRepos(db);
-	const [cards, fronts, backs] = await Promise.all([
-		repos.cards.list(),
-		repos.cardState.listAll(),
-		repos.cardStateBack.listAll()
-	]);
-	return vocabStats(cards, [...fronts, ...backs], now);
+	const [cards, states] = await Promise.all([repos.cards.list(), repos.cardState.listAll()]);
+	return vocabStats(cards, states, now);
 }

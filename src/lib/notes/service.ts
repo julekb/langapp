@@ -34,6 +34,7 @@ export async function approveImport(input: ApproveInput, now = Date.now()): Prom
 				part_of_speech: w.part_of_speech,
 				example: w.example,
 				source: title,
+				note_id: note.id,
 				tags: ['notes'],
 				allowDuplicate: w.allowDuplicate
 			})),

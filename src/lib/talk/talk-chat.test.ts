@@ -23,6 +23,21 @@ it('gives the tutor the words that Today counts, also a card that has no review 
 	await repos.cards.softDelete(card.id);
 });
 
+it('works in the words that came from a note, even after their source was edited', async () => {
+	const note = await repos.notes.create({ title: 'Clase 1', text: 't' });
+	const mine = await repos.cards.create({ front: 'el pan', back: 'bread', note_id: note.id });
+	await repos.cards.update(mine.id, { source: 'bakery' });
+	const other = await repos.cards.create({ front: 'la sal', back: 'salt', source: 'Clase 1' });
+	const material = await chat.loadTopicMaterial({ kind: 'vocab', ref: `note:${note.id}` });
+	expect(material).toEqual({
+		kind: 'vocab',
+		label: 'Clase 1',
+		words: [{ front: 'el pan', back: 'bread' }]
+	});
+	for (const c of [mine, other]) await repos.cards.softDelete(c.id);
+	await repos.notes.softDelete(note.id);
+});
+
 describe('buildTutorSystem', () => {
 	it('sets language, level, rules and opening', () => {
 		const s = buildTutorSystem({ ...base, topic: { kind: 'custom', text: 'el subjuntivo' } });

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { formatClassDate, listNoteRows, type NoteRow } from '#lib/notes/index.js';
+	import { listNoteRows, type NoteRow } from '#lib/notes/index.js';
 
 	let rows = $state<NoteRow[]>([]);
 	let loaded = $state(false);
@@ -37,9 +37,7 @@
 						<span class="text">
 							<span class="title">{note.title}</span>
 							<span class="meta">
-								{note.class_date !== null
-									? formatClassDate(note.class_date)
-									: new Date(note.created_at).toLocaleDateString()} · {topicCount}
+								{new Date(note.created_at).toLocaleDateString()} · {topicCount}
 								{topicCount === 1 ? 'topic' : 'topics'}
 							</span>
 						</span>

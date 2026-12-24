@@ -51,24 +51,23 @@ export async function loadQueues(
 	now: number,
 	options: { aheadMs?: number } = {}
 ): Promise<ReviewQueues> {
-	const [cards, fronts, backs, logs, { newPerDay }] = await Promise.all([
+	const [cards, states, logs, { newPerDay }] = await Promise.all([
 		repos.cards.list(),
 		repos.cardState.listAll(),
-		repos.cardStateBack.listAll(),
 		repos.reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
 		readSettings(repos)
 	]);
 	// Oldest first, so imported words are introduced in the order they were added.
 	const ordered = [...cards].sort((a, b) => a.created_at - b.created_at);
-	const itemsOf = (side: CardSide, states: CardState[]): ReviewItem[] => {
-		const byCard = new Map(states.map((s) => [s.card_id, s]));
+	const itemsOf = (side: CardSide): ReviewItem[] => {
+		const byCard = new Map(states.filter((s) => s.side === side).map((s) => [s.card_id, s]));
 		return ordered.map((card) => {
 			const s = byCard.get(card.id);
 			return { card, side, state: s ? toSrs(s) : createInitialState(card.created_at) };
 		});
 	};
 	return buildQueues({
-		items: [...itemsOf('front', fronts), ...itemsOf('back', backs)],
+		items: [...itemsOf('front'), ...itemsOf('back')],
 		reviews: logs.map((l) => ({
 			cardId: l.card_id,
 			side: l.side,
@@ -118,7 +117,7 @@ export async function gradeItem(
 	await db.transaction(async (tx) => {
 		const repos = createRepos(tx);
 		const deviceId = options.deviceId ?? (await repos.meta.get('device_id')) ?? '';
-		await repos.stateFor(item.side).save({ card_id: item.card.id, ...result.state });
+		await repos.cardState.save({ card_id: item.card.id, side: item.side, ...result.state });
 		await repos.reviewLogs.append({
 			id: options.logId,
 			card_id: item.card.id,
@@ -138,9 +137,11 @@ export async function gradeItem(
  */
 export async function undoGrade(db: SqlRunner, item: ReviewItem, logId: string): Promise<void> {
 	await db.transaction(async (tx) => {
-		await createRepos(tx)
-			.stateFor(item.side)
-			.save({ card_id: item.card.id, ...item.state });
+		await createRepos(tx).cardState.save({
+			card_id: item.card.id,
+			side: item.side,
+			...item.state
+		});
 		await tx.run('DELETE FROM review_logs WHERE id = ?', [logId]);
 	});
 }
@@ -151,10 +152,10 @@ export async function nextDueAfter(
 	now: number,
 	direction: ReviewDirection = 'front'
 ): Promise<number | null> {
-	const repos = createRepos(db);
-	const sides: CardSide[] = direction === 'mixed' ? ['front', 'back'] : [direction];
-	const states = (await Promise.all(sides.map((s) => repos.stateFor(s).listAll()))).flat();
-	const future = states.filter((s) => s.due > now).map((s) => s.due);
+	const states = await createRepos(db).cardState.listAll();
+	const future = states
+		.filter((s) => (direction === 'mixed' || s.side === direction) && s.due > now)
+		.map((s) => s.due);
 	return future.length ? Math.min(...future) : null;
 }
 

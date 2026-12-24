@@ -1,4 +1,4 @@
-/** Notes import: prompt building and class dates (pure, no I/O). */
+/** Notes import: prompt building (pure, no I/O). */
 import type { JsonSchema } from '#lib/ai/index.js';
 
 export interface ImportedWord {
@@ -90,11 +90,4 @@ export function buildNotesImportSystem(opts: {
 
 export function buildNotesImportMessage(text: string): string {
 	return `Class notes:\n\n${text.trim()}`;
-}
-
-/** Notes imported before 0.5.1 can have a class date. */
-export function formatClassDate(ms: number): string {
-	const d = new Date(ms);
-	const p = (n: number) => String(n).padStart(2, '0');
-	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }

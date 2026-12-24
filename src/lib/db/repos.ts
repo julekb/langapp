@@ -89,14 +89,15 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 				pronunciation: input.pronunciation ?? '',
 				example: input.example ?? '',
 				source: input.source ?? '',
+				note_id: input.note_id ?? null,
 				tags: input.tags ?? [],
 				created_at: t,
 				updated_at: t,
 				deleted_at: null
 			};
 			await db.run(
-				`INSERT INTO cards (id, front, back, part_of_speech, pronunciation, example, source, tags, created_at, updated_at, deleted_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+				`INSERT INTO cards (id, front, back, part_of_speech, pronunciation, example, source, note_id, tags, created_at, updated_at, deleted_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 				[
 					card.id,
 					card.front,
@@ -105,6 +106,7 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 					card.pronunciation,
 					card.example,
 					card.source,
+					card.note_id,
 					JSON.stringify(card.tags),
 					t,
 					t
@@ -119,7 +121,7 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 			if (!current) return null;
 			const next: Card = { ...current, ...stripUndefined(patch), updated_at: now() };
 			await db.run(
-				`UPDATE cards SET front = ?, back = ?, part_of_speech = ?, pronunciation = ?, example = ?, source = ?, tags = ?, updated_at = ?
+				`UPDATE cards SET front = ?, back = ?, part_of_speech = ?, pronunciation = ?, example = ?, source = ?, note_id = ?, tags = ?, updated_at = ?
 				 WHERE id = ? AND deleted_at IS NULL`,
 				[
 					next.front,
@@ -128,6 +130,7 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 					next.pronunciation,
 					next.example,
 					next.source,
+					next.note_id,
 					JSON.stringify(next.tags),
 					next.updated_at,
 					id
@@ -188,6 +191,15 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 			return (await db.all<CardRow>(sql, params)).map(toCard);
 		},
 
+		/** Live cards that came from a note, newest first. */
+		async listByNote(noteId: string): Promise<Card[]> {
+			const rows = await db.all<CardRow>(
+				'SELECT * FROM cards WHERE note_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id',
+				[noteId]
+			);
+			return rows.map(toCard);
+		},
+
 		async count(): Promise<number> {
 			const rows = await db.all<{ n: number }>(
 				'SELECT count(*) AS n FROM cards WHERE deleted_at IS NULL'
@@ -205,49 +217,52 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 		}
 	};
 
-	const stateStore = (table: 'card_state' | 'card_state_back') => ({
-		async get(cardId: string): Promise<CardState | null> {
-			const rows = await db.all<CardState>(`SELECT * FROM ${table} WHERE card_id = ?`, [cardId]);
+	/**
+	 * Schedules: up to two rows per card, one for asking each side ('front' is the word, 'back' the
+	 * meaning). A side without a row is new.
+	 */
+	const cardState = {
+		async get(cardId: string, side: CardSide): Promise<CardState | null> {
+			const rows = await db.all<CardState>(
+				'SELECT * FROM card_state WHERE card_id = ? AND side = ?',
+				[cardId, side]
+			);
 			return rows[0] ?? null;
 		},
 
-		/** Insert or replace the state of one card. */
+		/** Insert or replace the state of one side of a card. */
 		async save(input: CardStateInput): Promise<CardState> {
 			const updated_at = now();
 			await db.run(
-				`INSERT INTO ${table} (card_id, ${CARD_STATE_COLS.join(', ')}, updated_at)
-				 VALUES (?, ${CARD_STATE_COLS.map(() => '?').join(', ')}, ?)
-				 ON CONFLICT(card_id) DO UPDATE SET
+				`INSERT INTO card_state (card_id, side, ${CARD_STATE_COLS.join(', ')}, updated_at)
+				 VALUES (?, ?, ${CARD_STATE_COLS.map(() => '?').join(', ')}, ?)
+				 ON CONFLICT(card_id, side) DO UPDATE SET
 				 ${[...CARD_STATE_COLS, 'updated_at'].map((c) => `${c} = excluded.${c}`).join(', ')}`,
-				[input.card_id, ...CARD_STATE_COLS.map((c) => input[c]), updated_at]
+				[input.card_id, input.side, ...CARD_STATE_COLS.map((c) => input[c]), updated_at]
 			);
 			return { ...input, updated_at };
 		},
 
 		/**
-		 * States of live cards due at or before `before`, oldest due first.
+		 * States of one side of live cards due at or before `before`, oldest due first.
 		 * Cards with state 0 (New) are included; filter on `state` as needed.
 		 */
-		async listDue(before: number): Promise<CardState[]> {
+		async listDue(before: number, side: CardSide): Promise<CardState[]> {
 			return db.all<CardState>(
-				`SELECT s.* FROM ${table} s JOIN cards c ON c.id = s.card_id
-				 WHERE c.deleted_at IS NULL AND s.due <= ? ORDER BY s.due, s.card_id`,
-				[before]
+				`SELECT s.* FROM card_state s JOIN cards c ON c.id = s.card_id
+				 WHERE c.deleted_at IS NULL AND s.side = ? AND s.due <= ? ORDER BY s.due, s.card_id`,
+				[side, before]
 			);
 		},
 
-		/** States of all live cards. */
+		/** States of all live cards, both sides. */
 		async listAll(): Promise<CardState[]> {
 			return db.all<CardState>(
-				`SELECT s.* FROM ${table} s JOIN cards c ON c.id = s.card_id
-				 WHERE c.deleted_at IS NULL ORDER BY s.due, s.card_id`
+				`SELECT s.* FROM card_state s JOIN cards c ON c.id = s.card_id
+				 WHERE c.deleted_at IS NULL ORDER BY s.due, s.card_id, s.side`
 			);
 		}
-	});
-	/** The schedule for asking the front (the word). */
-	const cardState = stateStore('card_state');
-	/** The schedule for asking the back (the meaning). A card without a row is new. */
-	const cardStateBack = stateStore('card_state_back');
+	};
 
 	const reviewLogs = {
 		/** Append a log. Logs are never updated. */
@@ -355,15 +370,14 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 				title: input.title,
 				source: input.source ?? 'paste',
 				text: input.text,
-				class_date: input.class_date ?? null,
 				created_at: t,
 				updated_at: t,
 				deleted_at: null
 			};
 			await db.run(
-				`INSERT INTO notes (id, title, source, text, class_date, created_at, updated_at, deleted_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
-				[note.id, note.title, note.source, note.text, note.class_date, t, t]
+				`INSERT INTO notes (id, title, source, text, created_at, updated_at, deleted_at)
+				 VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+				[note.id, note.title, note.source, note.text, t, t]
 			);
 			return note;
 		},
@@ -374,9 +388,9 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 			if (!current) return null;
 			const next: Note = { ...current, ...stripUndefined(patch), updated_at: now() };
 			await db.run(
-				`UPDATE notes SET title = ?, source = ?, text = ?, class_date = ?, updated_at = ?
+				`UPDATE notes SET title = ?, source = ?, text = ?, updated_at = ?
 				 WHERE id = ? AND deleted_at IS NULL`,
-				[next.title, next.source, next.text, next.class_date, next.updated_at, id]
+				[next.title, next.source, next.text, next.updated_at, id]
 			);
 			return next;
 		},
@@ -650,9 +664,6 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 	return {
 		cards,
 		cardState,
-		cardStateBack,
-		/** The schedule for asking `side`. */
-		stateFor: (side: CardSide) => (side === 'back' ? cardStateBack : cardState),
 		reviewLogs,
 		settings,
 		meta,

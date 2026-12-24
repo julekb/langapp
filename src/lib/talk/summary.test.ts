@@ -76,7 +76,7 @@ describe('new words as cards', () => {
 		const talk = await repos.cards.list({ tag: 'talk' });
 		expect(talk).toHaveLength(1);
 		expect(talk[0]).toMatchObject({ front: 'el perro', source: 'My chat' });
-		expect(await repos.cardState.get(talk[0].id)).not.toBeNull();
+		expect(await repos.cardState.get(talk[0].id, 'front')).not.toBeNull();
 		expect(await summary.addWordsAsCards(good.new_words, 'My chat')).toBe(0);
 	});
 });
