@@ -68,7 +68,7 @@ describe('migrations', () => {
 		);
 	});
 
-	it('lists every table except local_meta in DATA_TABLES, so none is missed by sync and backups', async () => {
+	it('lists every table except local_meta in DATA_TABLES, so none is missed by sync', async () => {
 		const tables = await db.all<{ name: string }>(
 			"SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'local_meta' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"
 		);

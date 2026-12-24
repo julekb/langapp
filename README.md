@@ -57,7 +57,7 @@ Importing a Google Doc: paste the Doc link on Import notes and tap Fetch doc. Th
 
 ## Review
 
-Review uses the whole screen (no tab bar). Undo (button or `U`) takes back grades of the current session one by one, also from the end screen: the card gets its previous state back and that review log is removed. A log that another device already received can come back with a sync. Edit card, after the answer is shown, changes front, back and example without leaving the session. Code: `src/lib/review/`.
+Review uses the whole screen (no tab bar). Undo (button or `U`) takes back grades of the current session one by one, also from the end screen: the card gets its previous state back and that review log is removed. A log that another device already received can come back with a sync. Edit card, after the answer is shown, changes front, back and example without leaving the session. The default direction is Mixed; a direction chosen on the review screen is remembered and synced. Code: `src/lib/review/`.
 
 ## AI
 
@@ -87,7 +87,7 @@ Voice (`src/lib/speech/`): one round button in the chat (Mic when the field is e
 
 ## Storage
 
-The database lives in OPFS, with a copy in IndexedDB for when OPFS can't open (seen on iOS), and memory only as a last resort. On start the app asks for persistent storage (`navigator.storage.persist()`). Settings, Data shows where data is, whether the browser keeps it, and the last Drive backup. Today warns when the app runs from memory or Drive hasn't synced for 3 days. Every change is pushed to Drive about 8 seconds later (`src/lib/sync/after-change.ts`), so Drive stays a full backup. Restoring a backup file (Settings, Data) counts as an edit made now, so other devices follow at their next sync; the review history is kept, and so is anything another device added that this one never received. On iPhone, Today nudges you to Add to Home Screen, because Safari can clear the data of sites that are not installed and not opened for 7 days. Code: `src/lib/storage/`.
+The database lives in OPFS, with a copy in IndexedDB for when OPFS can't open (seen on iOS), and memory only as a last resort. On start the app asks for persistent storage (`navigator.storage.persist()`). Settings, Data shows where data is, whether the browser keeps it, and the last Drive backup. Today warns when the app runs from memory or Drive hasn't synced for 3 days. Every change is pushed to Drive about 8 seconds later (`src/lib/sync/after-change.ts`), so Drive stays a full backup. On iPhone, Today nudges you to Add to Home Screen, because Safari can clear the data of sites that are not installed and not opened for 7 days. Code: `src/lib/storage/`.
 
 ## Deploy
 

@@ -689,7 +689,7 @@
 			</div>
 		{/if}
 		<p class="secondary">
-			<a href={resolve('/settings/data')}>Import, export and restore backups</a>
+			<a href={resolve('/settings/data')}>Import and export cards</a>
 		</p>
 	</section>
 

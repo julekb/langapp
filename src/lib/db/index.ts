@@ -36,7 +36,7 @@ export async function isMemoryOnly(): Promise<boolean> {
 	return (await openMainDb()).isMemoryOnly;
 }
 
-/** All user data as a SQLite file (backup, sync), without this device's own values and keys. */
+/** All user data as a SQLite file (for sync), without this device's own values and keys. */
 export async function exportDatabase(): Promise<Uint8Array> {
 	return withoutLocalMeta(await (await openMainDb()).exportBytes(), openDbFromBytes);
 }

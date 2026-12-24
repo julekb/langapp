@@ -9,7 +9,7 @@ export interface TableSpec {
 }
 
 /**
- * The tables that hold user data, for sync and for backups. A new table must be added
+ * The tables that hold user data, for sync. A new table must be added
  * here (a test checks it). `local_meta` is left out: it stays on the device.
  */
 export const DATA_TABLES: TableSpec[] = [
