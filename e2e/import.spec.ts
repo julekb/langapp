@@ -24,31 +24,16 @@ test('imports pasted cards, skips duplicates and keeps them after reload', async
 	expect(await count(page)).toBe(before + 2);
 });
 
-test('backup downloads and restores', async ({ page }) => {
+test('cards download as CSV, and there is no backup to download or restore', async ({ page }) => {
 	await page.goto('/import');
-	await page.getByLabel('Or paste text').fill('uno,one\ndos,two\n');
-	await page.getByRole('button', { name: 'Add 2 cards' }).click();
+	await page.getByLabel('Or paste text').fill('niño,boy\n');
+	await page.getByRole('button', { name: 'Add 1 card' }).click();
 	await expect(page.getByTestId('import-done')).toBeVisible();
 
 	await page.goto('/settings/data');
 	const download = page.waitForEvent('download');
-	await page.getByRole('button', { name: 'Download backup' }).click();
+	await page.getByRole('button', { name: 'Download cards as CSV' }).click();
 	const file = await (await download).path();
-	expect(readFileSync(file).subarray(0, 15).toString()).toBe('SQLite format 3');
-
-	// Add one more card, then restore the earlier backup: the extra card goes away.
-	await page.goto('/import');
-	await page.getByLabel('Or paste text').fill('tres,three\n');
-	await page.getByRole('button', { name: 'Add 1 card' }).click();
-	await expect(page.getByTestId('import-done')).toBeVisible();
-	await page.goto('/settings/data');
-	await page.locator('input[type=file]').setInputFiles(file);
-	await expect(page.getByTestId('confirm-summary')).toContainText('cards');
-	await page.getByRole('button', { name: 'Replace my data' }).click();
-	await expect(page.getByTestId('data-status')).toContainText('Restored');
-
-	await page.goto('/import');
-	await page.getByLabel('Or paste text').fill('tres,three\nuno,one\n');
-	await expect(page.getByTestId('preview-summary')).toContainText('1 will be added');
-	await expect(page.getByTestId('preview-summary')).toContainText('1 skipped as duplicates');
+	expect(readFileSync(file, 'utf8')).toContain('niño,boy');
+	await expect(page.getByText(/backup/i)).toHaveCount(0);
 });

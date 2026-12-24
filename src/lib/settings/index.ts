@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	level: 'A1',
 	newPerDay: 20,
 	retention: 0.9,
-	reviewDirection: 'front'
+	reviewDirection: 'mixed'
 };
 
 const isInt = (v: unknown, min: number, max: number): v is number =>

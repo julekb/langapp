@@ -168,7 +168,7 @@ async function openDbFromBytesWith(client: WorkerClient, bytes: Uint8Array): Pro
 
 /**
  * Open a second, in-memory database from the bytes of a SQLite file (a Drive
- * download or a backup). It is migrated to the current schema. Call
+ * download). It is migrated to the current schema. Call
  * `db.close()` when done.
  */
 export async function openDbFromBytes(bytes: Uint8Array): Promise<Db> {

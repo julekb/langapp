@@ -43,9 +43,9 @@ describe('todayQueue', () => {
 	});
 
 	it('is empty when nothing is due', async () => {
-		const c = await addCard('x', 1000);
-		const r = reviewCard(createInitialState(1000), 4, NOW);
-		await repos.cardState.save({ card_id: c.id, ...r.state });
+		await addCard('x', 1000);
+		const [item] = await todayQueue(db, NOW);
+		await gradeItem(db, item, 4, NOW, 0);
 		expect(await todayQueue(db, NOW)).toHaveLength(0);
 	});
 });

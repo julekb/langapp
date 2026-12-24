@@ -369,7 +369,10 @@ test('each direction has its own schedule, and the choice is remembered', async 
 	const toSpanish = page.getByRole('button', { name: 'English to Spanish' });
 	const mixed = page.getByRole('button', { name: 'Mixed' });
 	await expect(front).toHaveText('palabra 1');
+	await expect(mixed).toHaveAttribute('aria-pressed', 'true');
+	await toEnglish.click();
 	await expect(toEnglish).toHaveAttribute('aria-pressed', 'true');
+	await expect(front).toHaveText('palabra 1');
 
 	// A grade here does not touch the other direction.
 	await page.keyboard.press('Space');

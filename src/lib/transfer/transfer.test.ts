@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { openTestDb, openTestDbFromBytes } from '../db/testing';
+import { openTestDb } from '../db/testing';
 import { createRepos } from '../db/repos';
-import { cardsToCsv, inspectBackup, isSqliteFile, restoreBackup } from './backup';
 import { detectDelimiter, parseDelimited, toCsv } from './csv';
 import { existingFronts } from '../cards/add';
+import { cardsToCsv } from './export';
 import { buildPreview, guessMapping, looksLikeHeader, saveImport } from './import';
 
 describe('parseDelimited', () => {
@@ -166,22 +166,7 @@ describe('saving an import', () => {
 	});
 });
 
-const LOG = {
-	card_id: 'c',
-	rating: 3,
-	state: 1,
-	due: 1,
-	stability: 1,
-	difficulty: 1,
-	elapsed_days: 0,
-	last_elapsed_days: 0,
-	scheduled_days: 0,
-	learning_steps: 0,
-	reviewed_at: 1,
-	duration_ms: 0
-};
-
-describe('backup', () => {
+describe('cardsToCsv', () => {
 	it('exports cards as CSV that imports back to the same cards', async () => {
 		const db = await openTestDb();
 		const repos = createRepos(db);
@@ -214,96 +199,5 @@ describe('backup', () => {
 				tags: ['a', 'b']
 			}
 		]);
-	});
-
-	it('round trips: export bytes, change data, restore, get the original back', async () => {
-		const source = await openTestDb();
-		const sr = createRepos(source, { deviceId: async () => 'dev-1' });
-		const card = await sr.cards.create({ front: 'ñu', back: 'gnu', tags: ['x'] });
-		await saveImport(source, [], () => 1);
-		await sr.cardState.save({
-			card_id: card.id,
-			due: 5000,
-			stability: 2.5,
-			difficulty: 4.1,
-			elapsed_days: 1,
-			scheduled_days: 3,
-			learning_steps: 0,
-			reps: 2,
-			lapses: 0,
-			state: 2,
-			last_review: 4000
-		});
-		await sr.reviewLogs.append({
-			card_id: card.id,
-			rating: 3,
-			state: 1,
-			due: 1000,
-			stability: 1,
-			difficulty: 5,
-			elapsed_days: 0,
-			last_elapsed_days: 0,
-			scheduled_days: 1,
-			learning_steps: 0,
-			reviewed_at: 2000,
-			duration_ms: 900
-		});
-		await sr.settings.set('new_per_day', 15);
-		const bytes = await source.exportBytes();
-		expect(isSqliteFile(bytes)).toBe(true);
-
-		const target = await openTestDb();
-		const tr = createRepos(target);
-		await tr.meta.set('device_id', 'my-device');
-		await tr.cards.create({ front: 'old', back: 'old' });
-		await tr.settings.set('new_per_day', 99);
-
-		expect(await inspectBackup(bytes, openTestDbFromBytes)).toEqual({ cards: 1, reviewLogs: 1 });
-		// Later than every date in both databases, so it is the stamp of each restored row.
-		const now = Date.now() + 60_000;
-		const summary = await restoreBackup(target, bytes, openTestDbFromBytes, { now });
-		expect(summary).toEqual({ cards: 1, reviewLogs: 1 });
-
-		const cards = await tr.cards.list();
-		expect(cards).toEqual([{ ...card, updated_at: now }]);
-		expect(await tr.cardState.get(card.id)).toEqual({
-			...(await sr.cardState.get(card.id)),
-			updated_at: now
-		});
-		expect(await tr.reviewLogs.listByCard(card.id)).toEqual(
-			await sr.reviewLogs.listByCard(card.id)
-		);
-		expect(await tr.settings.get('new_per_day')).toBe(15);
-		// Device-local data is kept.
-		expect(await tr.meta.get('device_id')).toBe('my-device');
-	});
-
-	it('changes nothing when a row cannot be restored', async () => {
-		const target = await openTestDb();
-		const tr = createRepos(target);
-		await tr.cards.create({ front: 'keep', back: 'me' });
-		await tr.reviewLogs.append({ ...LOG, id: 'l1', device_id: 'd' });
-		const before = await target.all('SELECT * FROM cards');
-		const source = await openTestDb();
-		const sr = createRepos(source);
-		await sr.cards.create({ front: 'new', back: 'card' });
-		await sr.reviewLogs.append({ ...LOG, id: 'l2', device_id: 'd' });
-		// Review logs are restored last, after the cards were already replaced.
-		await target.exec(
-			"CREATE TRIGGER fail BEFORE INSERT ON review_logs BEGIN SELECT RAISE(ABORT, 'disk full'); END"
-		);
-		await expect(
-			restoreBackup(target, await source.exportBytes(), openTestDbFromBytes)
-		).rejects.toThrow(/disk full/);
-		expect(await target.all('SELECT * FROM cards')).toEqual(before);
-	});
-
-	it('rejects files that are not SQLite and leaves data untouched', async () => {
-		const target = await openTestDb();
-		const tr = createRepos(target);
-		await tr.cards.create({ front: 'keep', back: 'me' });
-		const junk = new TextEncoder().encode('front,back\nhola,hello\n');
-		await expect(restoreBackup(target, junk, openTestDbFromBytes)).rejects.toThrow(/not a SQLite/);
-		expect(await tr.cards.count()).toBe(1);
 	});
 });
