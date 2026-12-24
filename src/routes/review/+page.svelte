@@ -17,8 +17,7 @@
 		nextDueAfter,
 		previewFor,
 		undoGrade,
-		type ReviewItem,
-		type ReviewQueues
+		type ReviewItem
 	} from '#lib/review/session.js';
 	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
@@ -66,8 +65,6 @@
 	/** Which side is asked first. Kept as a setting, so the next review starts the same way. */
 	let direction = $state<ReviewDirection>('front');
 	let native = $state('en');
-	/** Cards left today per direction. For the direction in use, the queue itself counts. */
-	let counts = $state<Record<ReviewDirection, number>>({ front: 0, back: 0, mixed: 0 });
 
 	// The Edit card sheet.
 	let editing = $state(false);
@@ -121,9 +118,7 @@
 			direction = config.reviewDirection;
 			native = config.nativeLanguage;
 			lang = config.language;
-			const queues = await loadQueues(createRepos(db), Date.now());
-			queue = queues[direction];
-			setCounts(queues);
+			queue = (await loadQueues(createRepos(db), Date.now()))[direction];
 			showCurrent();
 			canSay = recognitionSupported();
 			// Not awaited: voices can load late. The card shows now, Listen is added when one is found.
@@ -139,35 +134,11 @@
 	}
 
 	const isSame = (a: ReviewItem, b: ReviewItem) => a.card.id === b.card.id && a.side === b.side;
-	const left = (d: ReviewDirection) => (d === direction ? queue.length : counts[d]);
 
-	function setCounts(queues: ReviewQueues) {
-		counts = {
-			front: queues.front.length,
-			back: queues.back.length,
-			mixed: queues.mixed.length
-		};
-	}
-
-	/** Cards just graded Again stay in the session, also in the queue of another direction. */
-	const queuesNow = (db: Db) =>
-		loadQueues(createRepos(db), Date.now(), { aheadMs: REQUEUE_WITHIN_MS });
-
-	let changes = 0;
-	/**
-	 * A grade in one direction can change what is left in the others. Runs in the background, so it
-	 * never holds up the next grade; only the newest run counts.
-	 */
-	async function afterChange(db: Db) {
-		const run = ++changes;
-		try {
-			const queues = await queuesNow(db);
-			const due = await nextDueAfter(db, Date.now(), direction);
-			if (run !== changes) return;
-			setCounts(queues);
-			nextText = describeNextDue(due, Date.now());
-		} catch (e) {
-			logWarn('review', `Could not count the cards left: ${e}`);
+	/** When the queue is empty, the end screen says when the next card comes. */
+	async function showNextDue(db: Db) {
+		if (!queue.length) {
+			nextText = describeNextDue(await nextDueAfter(db, Date.now(), direction), Date.now());
 		}
 	}
 
@@ -176,11 +147,14 @@
 		saving = true;
 		try {
 			await writeSetting(createRepos(db), 'reviewDirection', next);
-			const queues = await queuesNow(db);
+			// Cards just graded Again stay in the session.
+			const queues = await loadQueues(createRepos(db), Date.now(), {
+				aheadMs: REQUEUE_WITHIN_MS
+			});
 			queue = queues[next];
 			direction = next;
 			showCurrent();
-			void afterChange(db);
+			await showNextDue(db);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -274,7 +248,7 @@
 			queue = comesBack ? [...rest, { ...item, state: result.state }] : rest;
 			if (!comesBack) done += 1;
 			showCurrent();
-			void afterChange(db);
+			await showNextDue(db);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -295,7 +269,6 @@
 			done = last.done;
 			showCurrent();
 			revealed = true;
-			void afterChange(db);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -453,12 +426,11 @@
 				<button
 					class:selected={direction === d.value}
 					aria-pressed={direction === d.value}
-					aria-label="{d.name}, {left(d.value)} left"
+					aria-label={d.name}
 					onclick={() => setDirection(d.value)}
 					disabled={saving}
 				>
-					<span>{d.label}</span>
-					<span class="interval">{left(d.value)}</span>
+					{d.label}
 				</button>
 			{/each}
 		</div>
@@ -639,11 +611,6 @@
 		border-radius: 13px;
 	}
 	.directions button {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		line-height: 1.2;
 		padding: 0 4px;
 		border-radius: 10px;
 		background: none;
