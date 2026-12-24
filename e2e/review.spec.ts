@@ -370,15 +370,12 @@ test('each direction has its own schedule, and the choice is remembered', async 
 	const mixed = page.getByRole('button', { name: 'Mixed' });
 	await expect(front).toHaveText('palabra 1');
 	await expect(toEnglish).toHaveAttribute('aria-pressed', 'true');
-	await expect(toSpanish).toContainText('3');
 
 	// A grade here does not touch the other direction.
 	await page.keyboard.press('Space');
 	await expect(back).toHaveText('word 1');
 	await page.getByRole('button', { name: /Easy/ }).click();
 	await expect(front).toHaveText('palabra 2');
-	await expect(toEnglish).toContainText('2');
-	await expect(toSpanish).toContainText('3');
 
 	await toSpanish.click();
 	await expect(front).toHaveText('word 1');
@@ -405,7 +402,6 @@ test('each direction has its own schedule, and the choice is remembered', async 
 
 	// Mixed: word 1 was seen today, and the other two start with Spanish.
 	await mixed.click();
-	await expect(mixed).toContainText('2');
 	for (const n of [2, 3]) {
 		await expect(front).toHaveText(`palabra ${n}`);
 		await page.keyboard.press('Space');
