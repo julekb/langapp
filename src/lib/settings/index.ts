@@ -18,12 +18,17 @@ export const NEW_PER_DAY_MAX = 200;
 export const RETENTION_MIN = 0.8;
 export const RETENTION_MAX = 0.97;
 
+/** Which side of a card Review asks first: the word, its meaning, or a random one per card. */
+export const REVIEW_DIRECTIONS = ['front', 'back', 'mixed'] as const;
+export type ReviewDirection = (typeof REVIEW_DIRECTIONS)[number];
+
 export interface AppSettings {
 	language: string;
 	nativeLanguage: string;
 	level: Level;
 	newPerDay: number;
 	retention: number;
+	reviewDirection: ReviewDirection;
 }
 
 export type SettingKey = keyof AppSettings;
@@ -33,7 +38,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	nativeLanguage: 'en',
 	level: 'A1',
 	newPerDay: 20,
-	retention: 0.9
+	retention: 0.9,
+	reviewDirection: 'front'
 };
 
 const isInt = (v: unknown, min: number, max: number): v is number =>
@@ -52,6 +58,9 @@ export function sanitize<K extends SettingKey>(key: K, value: unknown): AppSetti
 			break;
 		case 'level':
 			if ((LEVELS as readonly unknown[]).includes(value)) clean = value;
+			break;
+		case 'reviewDirection':
+			if ((REVIEW_DIRECTIONS as readonly unknown[]).includes(value)) clean = value;
 			break;
 		case 'newPerDay':
 			if (isInt(value, NEW_PER_DAY_MIN, NEW_PER_DAY_MAX)) clean = value;

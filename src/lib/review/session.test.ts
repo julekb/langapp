@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createRepos, type Db, type Repos } from '#lib/db/index.js';
 import { openTestDb } from '#lib/db/testing.js';
 import { createInitialState, previewIntervals, reviewCard } from '#lib/srs/index.js';
-import { describeNextDue, gradeItem, loadSession, nextDueAfter, undoGrade } from './session.js';
+import {
+	describeNextDue,
+	gradeItem,
+	loadSession,
+	mixDirections,
+	nextDueAfter,
+	undoGrade
+} from './session.js';
 
 const NOW = new Date(2026, 11, 18, 10, 0).getTime();
 let db: Db;
@@ -18,6 +25,14 @@ beforeEach(async () => {
 	db = await openTestDb();
 	repos = createRepos(db);
 	await repos.meta.set('device_id', 'dev-1');
+});
+
+describe('mixDirections', () => {
+	it('gives each pair of cards one of both directions, in random order', () => {
+		const rolls = [0.1, 0.9, 0.2];
+		expect(mixDirections(5, () => rolls.shift()!)).toEqual([true, false, false, true, true]);
+		expect(mixDirections(0)).toEqual([]);
+	});
 });
 
 describe('loadSession', () => {

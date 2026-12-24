@@ -19,6 +19,7 @@ describe('sanitize', () => {
 		expect(sanitize('newPerDay', 200)).toBe(200);
 		expect(sanitize('nativeLanguage', 'pl')).toBe('pl');
 		expect(sanitize('retention', 0.85)).toBe(0.85);
+		expect(sanitize('reviewDirection', 'mixed')).toBe('mixed');
 	});
 
 	it('falls back to the default for invalid values', () => {
@@ -29,6 +30,7 @@ describe('sanitize', () => {
 		expect(sanitize('newPerDay', 201)).toBe(20);
 		expect(sanitize('newPerDay', '10')).toBe(20);
 		expect(sanitize('retention', NaN)).toBe(0.9);
+		expect(sanitize('reviewDirection', 'up')).toBe('front');
 	});
 
 	it('clamps retention to 0.80–0.97 and rounds to two decimals', () => {

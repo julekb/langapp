@@ -9,7 +9,7 @@ import {
 	type Repos,
 	type SqlRunner
 } from '#lib/db/index.js';
-import { readSettings } from '#lib/settings/index.js';
+import { readSettings, type AppSettings } from '#lib/settings/index.js';
 import {
 	buildQueue,
 	createInitialState,
@@ -29,11 +29,6 @@ export interface ReviewItem {
 	state: SrsCardState;
 }
 
-export interface SessionConfig {
-	newPerDay: number | undefined;
-	retention: number | undefined;
-}
-
 function toSrs(s: CardState): SrsCardState {
 	return {
 		due: s.due,
@@ -49,9 +44,21 @@ function toSrs(s: CardState): SrsCardState {
 	};
 }
 
-export async function loadConfig(db: SqlRunner): Promise<SessionConfig> {
-	const { newPerDay, retention } = await readSettings(createRepos(db));
-	return { newPerDay, retention };
+export async function loadConfig(db: SqlRunner): Promise<AppSettings> {
+	return readSettings(createRepos(db));
+}
+
+/**
+ * For Mixed: which of `count` cards ask for the word (true) instead of its meaning.
+ * Each pair of cards gets one of both in random order, so a session is random but balanced.
+ */
+export function mixDirections(count: number, random: () => number = Math.random): boolean[] {
+	const out: boolean[] = [];
+	while (out.length < count) {
+		const first = random() < 0.5;
+		out.push(first, !first);
+	}
+	return out.slice(0, count);
 }
 
 /**
