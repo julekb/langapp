@@ -49,7 +49,7 @@ describe('loadVocabStats', () => {
 		const a = await repos.cards.create({ front: 'casa', back: 'house' });
 		await repos.cards.create({ front: 'perro', back: 'dog' });
 		const r = reviewCard(createInitialState(NOW - DAY), 4, NOW - DAY);
-		await repos.cardState.save({ card_id: a.id, ...r.state });
+		await repos.cardState.save({ card_id: a.id, side: 'front', ...r.state });
 
 		const s = await loadVocabStats(db, Date.now());
 		expect(s).toMatchObject({ total: 2, known: 1, learning: 0, newCount: 1 });

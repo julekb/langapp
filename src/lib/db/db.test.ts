@@ -3,7 +3,7 @@ import type { Db } from './db';
 import { MIGRATIONS, SCHEMA_VERSION, migrate } from './migrations';
 import { createRepos, type Repos } from './repos';
 import { DATA_TABLES } from './tables';
-import { openTestDb, openTestDbFromBytes } from './testing';
+import { openOldTestDb, openTestDb, openTestDbFromBytes } from './testing';
 import type { CardStateInput, ReviewLogInput } from './types';
 
 let db: Db;
@@ -19,6 +19,7 @@ beforeEach(async () => {
 
 const state = (card_id: string, over: Partial<CardStateInput> = {}): CardStateInput => ({
 	card_id,
+	side: 'front',
 	due: 5000,
 	stability: 1.5,
 	difficulty: 5.2,
@@ -75,7 +76,7 @@ describe('migrations', () => {
 		expect(DATA_TABLES.map((t) => t.table).sort()).toEqual(tables.map((t) => t.name));
 		for (const { table, key, appendOnly } of DATA_TABLES) {
 			const cols = await db.all<{ name: string; pk: number }>(`PRAGMA table_info(${table})`);
-			expect(cols.filter((c) => c.pk).map((c) => c.name)).toEqual([key]);
+			expect(cols.filter((c) => c.pk).map((c) => c.name)).toEqual(key);
 			// Merging needs `updated_at` to pick the newest row.
 			if (!appendOnly) expect(cols.map((c) => c.name)).toContain('updated_at');
 		}
@@ -87,25 +88,19 @@ describe('migrations', () => {
 		expect(await repos.cards.count()).toBe(1);
 	});
 
-	it('applies only pending migrations', async () => {
-		const fresh = await openTestDb();
-		await fresh.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
-		await fresh.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE card_state_back; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
-		);
+	it('creates everything in an empty database', async () => {
+		const fresh = await openOldTestDb(0);
 		expect(await migrate(fresh)).toBe(0);
 		expect(await fresh.all('SELECT * FROM cards')).toEqual([]);
 	});
 
 	it('upgrades a version 1 database to add notes, topics and attempts', async () => {
-		const fresh = await openTestDb();
+		const fresh = await openOldTestDb(1);
 		await fresh.exec(
-			'DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+			"INSERT INTO cards (id, front, back, created_at, updated_at) VALUES ('c1', 'a', 'b', 1, 1)"
 		);
-		await fresh.run("UPDATE local_meta SET value = '1' WHERE key = 'schema_version'");
-		const r = createRepos(fresh, { now: () => 1 });
-		await r.cards.create({ front: 'a', back: 'b' });
 		expect(await migrate(fresh)).toBe(1);
+		const r = createRepos(fresh);
 		expect(await r.cards.count()).toBe(1);
 		expect(await r.notes.list()).toEqual([]);
 		expect(await r.topics.list()).toEqual([]);
@@ -113,19 +108,128 @@ describe('migrations', () => {
 		expect(await r.meta.get('schema_version')).toBe(String(SCHEMA_VERSION));
 	});
 
-	it('version 4 keeps progress and logs as the front schedule', async () => {
-		const fresh = await openTestDb();
-		await fresh.exec('DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side;');
-		await fresh.run("UPDATE local_meta SET value = '3' WHERE key = 'schema_version'");
-		await fresh.exec(`
+	it('keeps progress and logs from before the two directions as the front schedule', async () => {
+		const old = await openOldTestDb(3);
+		await old.exec(`
 			INSERT INTO cards (id, front, back, created_at, updated_at) VALUES ('c1', 'a', 'b', 1, 1);
 			INSERT INTO card_state VALUES ('c1', 99, 12.5, 5, 3, 7, 0, 4, 1, 2, 50, 51);
 			INSERT INTO review_logs VALUES ('l1', 'c1', 3, 2, 9, 1, 1, 0, 0, 1, 0, 50, 10, 'd');`);
 		// An older device's file goes through the same upgrade when it is opened for a sync.
-		const r = createRepos(await openTestDbFromBytes(await fresh.exportBytes()));
-		expect(await r.cardState.get('c1')).toMatchObject({ due: 99, stability: 12.5, reps: 4 });
-		expect(await r.cardStateBack.get('c1')).toBeNull();
+		const r = createRepos(await openTestDbFromBytes(await old.exportBytes()));
+		expect(await r.cardState.get('c1', 'front')).toMatchObject({
+			due: 99,
+			stability: 12.5,
+			reps: 4
+		});
+		expect(await r.cardState.get('c1', 'back')).toBeNull();
 		expect(await r.reviewLogs.listByCard('c1')).toMatchObject([{ id: 'l1', side: 'front' }]);
+	});
+
+	it('version 5 puts both schedules in one table, unchanged', async () => {
+		const old = await openOldTestDb(4);
+		await old.exec(`
+			INSERT INTO cards (id, front, back, created_at, updated_at) VALUES
+				('c1', 'a', 'b', 1, 1), ('c2', 'c', 'd', 1, 1);
+			INSERT INTO card_state VALUES
+				('c1', 99, 12.5, 5, 3, 7, 0, 4, 1, 2, 50, 51), ('c2', 1, 0, 0, 0, 0, 0, 0, 0, 0, NULL, 1);
+			INSERT INTO card_state_back VALUES ('c1', 77, 2.5, 6, 1, 2, 1, 3, 2, 3, 40, 41);`);
+		await migrate(old);
+		const base = { card_id: 'c1', side: 'front' };
+		expect(await old.all('SELECT * FROM card_state ORDER BY card_id, side DESC')).toEqual([
+			{
+				...base,
+				due: 99,
+				stability: 12.5,
+				difficulty: 5,
+				elapsed_days: 3,
+				scheduled_days: 7,
+				learning_steps: 0,
+				reps: 4,
+				lapses: 1,
+				state: 2,
+				last_review: 50,
+				updated_at: 51
+			},
+			{
+				...base,
+				side: 'back',
+				due: 77,
+				stability: 2.5,
+				difficulty: 6,
+				elapsed_days: 1,
+				scheduled_days: 2,
+				learning_steps: 1,
+				reps: 3,
+				lapses: 2,
+				state: 3,
+				last_review: 40,
+				updated_at: 41
+			},
+			expect.objectContaining({ card_id: 'c2', side: 'front', state: 0, last_review: null })
+		]);
+	});
+
+	it('version 5 links cards to their note by title or class date and drops the class date', async () => {
+		const old = await openOldTestDb(4);
+		const note = (id: string, title: string, date: number | null, at: number, deleted = false) =>
+			old.run('INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+				id,
+				title,
+				'paste',
+				'text',
+				date,
+				at,
+				at,
+				deleted ? at : null
+			]);
+		const card = (id: string, source: string, at: number, tags = '["notes"]') =>
+			old.run(
+				'INSERT INTO cards (id, front, back, source, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+				[id, id, 'x', source, tags, at, at]
+			);
+		await note('n1', 'Class', null, 1000);
+		await note('n2', 'Class', null, 9000);
+		// Local midnight in Warsaw, Los Angeles and Auckland.
+		await note('waw', 'W', Date.parse('2026-12-16T00:00:00+01:00'), 100);
+		await note('lax', 'L', Date.parse('2026-11-02T00:00:00-08:00'), 200);
+		await note('akl', 'A', Date.parse('2026-07-03T00:00:00+12:00'), 300);
+		await note('gone', 'Twice', null, 5000, true);
+		await note('live', 'Twice', null, 6000);
+		await card('first', 'Class', 1001);
+		await card('second', 'Class', 8999);
+		await card('warsaw', '2026-12-16', 100);
+		await card('la', '2026-11-02', 200);
+		await card('auckland', '2026-07-03', 300);
+		await card('not-deleted', 'Twice', 5000);
+		await card('by-hand', 'Class', 1000, '["other"]');
+		await card('no-note', 'Something else', 1000);
+		await card('no-source', '', 1000);
+
+		await migrate(old);
+		const rows = await old.all<{ id: string; note_id: string | null; updated_at: number }>(
+			'SELECT id, note_id, updated_at FROM cards'
+		);
+		expect(Object.fromEntries(rows.map((r) => [r.id, r.note_id]))).toEqual({
+			first: 'n1',
+			second: 'n2',
+			warsaw: 'waw',
+			la: 'lax',
+			auckland: 'akl',
+			'not-deleted': 'live',
+			'by-hand': null,
+			'no-note': null,
+			'no-source': null
+		});
+		expect(rows.find((r) => r.id === 'first')?.updated_at).toBe(1001);
+		expect(await createRepos(old).notes.get('waw')).toEqual({
+			id: 'waw',
+			title: 'W',
+			source: 'paste',
+			text: 'text',
+			created_at: 100,
+			updated_at: 100,
+			deleted_at: null
+		});
 	});
 
 	it('rolls back a failing migration', async () => {
@@ -245,21 +349,32 @@ describe('cards', () => {
 	});
 });
 
+describe('cards of a note', () => {
+	it('lists live cards by note id, newest first, and an edit keeps the link', async () => {
+		const a = await repos.cards.create({ front: 'a', back: 'a', source: 'Class', note_id: 'n1' });
+		clock = 2000;
+		const b = await repos.cards.create({ front: 'b', back: 'b', note_id: 'n1' });
+		const gone = await repos.cards.create({ front: 'c', back: 'c', note_id: 'n1' });
+		await repos.cards.softDelete(gone.id);
+		await repos.cards.create({ front: 'd', back: 'd', source: 'Class' });
+		await repos.cards.update(a.id, { source: 'My own words' });
+		expect((await repos.cards.listByNote('n1')).map((c) => c.id)).toEqual([b.id, a.id]);
+	});
+});
+
 describe('notes', () => {
 	it('creates with defaults, gets, and updates', async () => {
 		const n = await repos.notes.create({ title: 'Class 1', text: 'ser vs estar' });
 		expect(n).toMatchObject({
 			source: 'paste',
-			class_date: null,
 			created_at: 1000,
 			deleted_at: null
 		});
 		expect(await repos.notes.get(n.id)).toEqual(n);
 		clock = 2000;
-		const u = await repos.notes.update(n.id, { title: 'Class 1b', class_date: 1500 });
+		const u = await repos.notes.update(n.id, { title: 'Class 1b' });
 		expect(u).toMatchObject({
 			title: 'Class 1b',
-			class_date: 1500,
 			text: 'ser vs estar',
 			updated_at: 2000
 		});
@@ -371,18 +486,28 @@ describe('writing attempts', () => {
 
 describe('card state', () => {
 	it('returns null, saves, and replaces', async () => {
-		expect(await repos.cardState.get('c1')).toBeNull();
+		expect(await repos.cardState.get('c1', 'front')).toBeNull();
 		const saved = await repos.cardState.save(state('c1'));
 		expect(saved.updated_at).toBe(1000);
-		expect(await repos.cardState.get('c1')).toEqual(saved);
+		expect(await repos.cardState.get('c1', 'front')).toEqual(saved);
 		clock = 2000;
 		await repos.cardState.save(state('c1', { reps: 2, last_review: null }));
-		expect(await repos.cardState.get('c1')).toMatchObject({
+		expect(await repos.cardState.get('c1', 'front')).toMatchObject({
 			reps: 2,
 			last_review: null,
 			updated_at: 2000
 		});
 		expect(await db.all('SELECT 1 FROM card_state')).toHaveLength(1);
+	});
+
+	it('keeps the two sides of a card apart', async () => {
+		const c = await repos.cards.create({ front: 'a', back: 'a' });
+		await repos.cardState.save(state(c.id, { due: 100 }));
+		await repos.cardState.save(state(c.id, { side: 'back', due: 200, reps: 9 }));
+		expect(await repos.cardState.get(c.id, 'front')).toMatchObject({ due: 100, reps: 1 });
+		expect(await repos.cardState.get(c.id, 'back')).toMatchObject({ due: 200, reps: 9 });
+		expect((await repos.cardState.listDue(500, 'back')).map((s) => s.side)).toEqual(['back']);
+		expect((await repos.cardState.listAll()).map((s) => s.side)).toEqual(['front', 'back']);
 	});
 
 	it('lists due states of live cards only', async () => {
@@ -393,7 +518,7 @@ describe('card state', () => {
 		await repos.cardState.save(state(b.id, { due: 9000 }));
 		await repos.cardState.save(state(c.id, { due: 50 }));
 		await repos.cards.softDelete(c.id);
-		expect((await repos.cardState.listDue(500)).map((s) => s.card_id)).toEqual([a.id]);
+		expect((await repos.cardState.listDue(500, 'front')).map((s) => s.card_id)).toEqual([a.id]);
 		expect(await repos.cardState.listAll()).toHaveLength(2);
 	});
 });
@@ -464,7 +589,7 @@ describe('transactions', () => {
 			await r.reviewLogs.append(log(c.id));
 		});
 		expect(await repos.cards.count()).toBe(1);
-		expect(await repos.cardState.get('c1')).not.toBeNull();
+		expect(await repos.cardState.get('c1', 'front')).not.toBeNull();
 		expect(await repos.reviewLogs.listByCard('c1')).toHaveLength(1);
 	});
 
@@ -503,7 +628,7 @@ describe('export and open from bytes', () => {
 		const second = await openTestDbFromBytes(bytes);
 		const r2 = createRepos(second);
 		expect(await r2.cards.get(c.id)).toEqual(c);
-		expect(await r2.cardState.get(c.id)).not.toBeNull();
+		expect(await r2.cardState.get(c.id, 'front')).not.toBeNull();
 		expect(await r2.reviewLogs.listByCard(c.id)).toHaveLength(1);
 		expect(await r2.settings.get('level')).toBe('B1');
 
@@ -513,15 +638,9 @@ describe('export and open from bytes', () => {
 	});
 
 	it('migrates an older file when opened', async () => {
-		const bytes = await db.exportBytes();
-		const old = await openTestDbFromBytes(bytes);
-		await old.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
-		await old.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE card_state_back; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
-		);
-		const older = await old.exportBytes();
+		const older = await (await openOldTestDb(1)).exportBytes();
 		const upgraded = await openTestDbFromBytes(older);
-		expect(await createRepos(upgraded).settings.list()).toEqual([]);
+		expect(await createRepos(upgraded).notes.list()).toEqual([]);
 	});
 
 	it('rejects bytes that are not a database', async () => {

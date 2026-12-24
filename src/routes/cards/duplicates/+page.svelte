@@ -84,7 +84,9 @@
 				signal: leaving.signal
 			});
 			const cardById = new Map(cards.map((c) => [c.id, c]));
-			const stateById = new Map(states.map((s) => [s.card_id, s]));
+			const stateById = new Map(
+				states.filter((s) => s.side === 'front').map((s) => [s.card_id, s])
+			);
 			groups = (await withoutDismissed(repos, result.groups)).map((g) => {
 				const items = g.ids.map((id) => ({
 					card: cardById.get(id)!,

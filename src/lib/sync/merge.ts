@@ -1,5 +1,5 @@
 import type { SqlRunner } from '../db/db';
-import { DATA_TABLES, upsertRow } from '../db/tables';
+import { DATA_TABLES, rowKey, upsertRow } from '../db/tables';
 
 type Row = Record<string, unknown>;
 
@@ -26,7 +26,7 @@ function remoteWins(local: Row, remote: Row): boolean {
 
 /**
  * Merge the rows of `remote` into `local` (one transaction). Rows are matched
- * by id; the newest `updated_at` wins and review logs are a union. Merging is
+ * by primary key; the newest `updated_at` wins and review logs are a union. Merging is
  * symmetric, so two devices that merge each other's data end up identical.
  */
 export async function mergeInto(local: SqlRunner, remote: SqlRunner): Promise<MergeSummary> {
@@ -37,11 +37,12 @@ export async function mergeInto(local: SqlRunner, remote: SqlRunner): Promise<Me
 	}
 	await local.transaction(async (tx) => {
 		for (const spec of DATA_TABLES) {
-			const { table, key, appendOnly } = spec;
-			const mine = new Map<unknown, Row>();
-			for (const row of await tx.all<Row>(`SELECT * FROM ${table}`)) mine.set(row[key], row);
+			const { table, appendOnly } = spec;
+			const mine = new Map<string, Row>();
+			for (const row of await tx.all<Row>(`SELECT * FROM ${table}`))
+				mine.set(rowKey(spec, row), row);
 			for (const row of remoteRows.get(table)!) {
-				const existing = mine.get(row[key]);
+				const existing = mine.get(rowKey(spec, row));
 				if (existing && (appendOnly || !remoteWins(existing, row))) continue;
 				await upsertRow(tx, spec, row);
 				changed++;
@@ -60,9 +61,9 @@ export async function contentDigest(db: SqlRunner): Promise<string> {
 	let text = '';
 	for (const { table, key, appendOnly } of DATA_TABLES) {
 		// Every edit sets a new `updated_at`, so key and time identify a row's content.
-		const row = appendOnly ? key : `${key} || ' ' || updated_at`;
+		const row = (appendOnly ? key : [...key, 'updated_at']).join(" || ' ' || ");
 		const [{ rows }] = await db.all<{ rows: string | null }>(
-			`SELECT group_concat(${row}, char(10) ORDER BY ${key}) AS rows FROM ${table}`
+			`SELECT group_concat(${row}, char(10) ORDER BY ${key.join(', ')}) AS rows FROM ${table}`
 		);
 		if (rows !== null) text += `${table}\n${rows}\n`;
 	}

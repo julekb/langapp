@@ -148,6 +148,54 @@ CREATE TABLE card_state_back (
 CREATE INDEX card_state_back_due ON card_state_back(due);
 
 ALTER TABLE review_logs ADD COLUMN side TEXT NOT NULL DEFAULT 'front';
+`,
+	// Version 5: one schedule table with a `side`, cards linked to their note by id, no class date.
+	// Every device upgrades on its own, so the links must come out the same everywhere, and
+	// `updated_at` stays as it is: an upgrade must not win over an edit made on another device.
+	`
+ALTER TABLE card_state RENAME TO card_state_front;
+DROP INDEX card_state_due;
+CREATE TABLE card_state (
+	card_id TEXT NOT NULL,
+	side TEXT NOT NULL,
+	due INTEGER NOT NULL,
+	stability REAL NOT NULL,
+	difficulty REAL NOT NULL,
+	elapsed_days INTEGER NOT NULL,
+	scheduled_days INTEGER NOT NULL,
+	learning_steps INTEGER NOT NULL,
+	reps INTEGER NOT NULL,
+	lapses INTEGER NOT NULL,
+	state INTEGER NOT NULL,
+	last_review INTEGER,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (card_id, side)
+);
+INSERT INTO card_state
+	SELECT card_id, 'front', due, stability, difficulty, elapsed_days, scheduled_days,
+		learning_steps, reps, lapses, state, last_review, updated_at FROM card_state_front
+	UNION ALL
+	SELECT card_id, 'back', due, stability, difficulty, elapsed_days, scheduled_days,
+		learning_steps, reps, lapses, state, last_review, updated_at FROM card_state_back;
+DROP TABLE card_state_front;
+DROP TABLE card_state_back;
+CREATE INDEX card_state_due ON card_state(side, due);
+
+ALTER TABLE cards ADD COLUMN note_id TEXT;
+CREATE INDEX cards_note ON cards(note_id);
+-- Until now a card named its note by title or class date in \`source\`. The class date is local
+-- midnight; 12 hours later it is that day in UTC too, whatever the time zone of this device.
+-- When several notes match, the one saved closest to the card is the one it came with.
+UPDATE cards SET note_id = (
+	SELECT n.id FROM notes n
+	WHERE n.title = cards.source
+		OR date((n.class_date + 43200000) / 1000, 'unixepoch') = cards.source
+	ORDER BY n.deleted_at IS NOT NULL, abs(n.created_at - cards.created_at), n.id
+	LIMIT 1
+)
+WHERE source <> '' AND EXISTS (SELECT 1 FROM json_each(cards.tags) WHERE value = 'notes');
+
+ALTER TABLE notes DROP COLUMN class_date;
 `
 ];
 

@@ -9,7 +9,6 @@ const note = (title: string): Note => ({
 	title,
 	source: 'paste',
 	text: '',
-	class_date: null,
 	...base
 });
 

@@ -11,6 +11,8 @@ export interface Card {
 	pronunciation: string;
 	example: string;
 	source: string;
+	/** The imported note this card came from, or null. */
+	note_id: string | null;
 	tags: string[];
 	created_at: number;
 	updated_at: number;
@@ -18,7 +20,9 @@ export interface Card {
 }
 
 export type CardInput = Pick<Card, 'front' | 'back'> &
-	Partial<Pick<Card, 'part_of_speech' | 'pronunciation' | 'example' | 'source' | 'tags'>>;
+	Partial<
+		Pick<Card, 'part_of_speech' | 'pronunciation' | 'example' | 'source' | 'note_id' | 'tags'>
+	>;
 
 export type CardPatch = Partial<CardInput>;
 
@@ -40,6 +44,7 @@ export type CardSide = 'front' | 'back';
  */
 export interface CardState {
 	card_id: string;
+	side: CardSide;
 	due: number;
 	stability: number;
 	difficulty: number;
@@ -86,14 +91,12 @@ export interface Note {
 	/** 'paste' or a Google Doc URL. */
 	source: string;
 	text: string;
-	/** Class date, epoch ms, or null. */
-	class_date: number | null;
 	created_at: number;
 	updated_at: number;
 	deleted_at: number | null;
 }
 
-export type NoteInput = Pick<Note, 'title' | 'text'> & Partial<Pick<Note, 'source' | 'class_date'>>;
+export type NoteInput = Pick<Note, 'title' | 'text'> & Partial<Pick<Note, 'source'>>;
 
 export type NotePatch = Partial<NoteInput>;
 

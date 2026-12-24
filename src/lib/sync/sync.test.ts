@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../db/db';
 import { createRepos } from '../db/repos';
-import { openTestDb, openTestDbFromBytes } from '../db/testing';
+import { openOldTestDb, openTestDb, openTestDbFromBytes } from '../db/testing';
 import { GoogleError } from '../google/errors';
 import type { DriveFileMeta } from '../google/drive';
 import { syncAfterChanges } from './after-change';
@@ -86,6 +86,7 @@ async function device(drive: ReturnType<typeof fakeDrive>, id: string): Promise<
 
 const stateFor = (card_id: string, reps: number) => ({
 	card_id,
+	side: 'front' as const,
 	due: 9000,
 	stability: 1,
 	difficulty: 5,
@@ -117,7 +118,7 @@ const log = (id: string, card_id: string, reviewed_at: number) => ({
 async function snapshot(d: Device) {
 	return {
 		cards: await d.db.all('SELECT * FROM cards ORDER BY id'),
-		state: await d.db.all('SELECT * FROM card_state ORDER BY card_id'),
+		state: await d.db.all('SELECT * FROM card_state ORDER BY card_id, side'),
 		logs: await d.db.all('SELECT * FROM review_logs ORDER BY id'),
 		settings: await d.db.all('SELECT * FROM settings ORDER BY key'),
 		notes: await d.db.all('SELECT * FROM notes ORDER BY id'),
@@ -552,15 +553,94 @@ describe('sync engine', () => {
 		});
 	});
 
+	describe('upgrading from version 4', () => {
+		/** Two devices and Drive as version 4 left them: same rows, plus a review only B has. */
+		async function v4File(onlyOnB = false): Promise<Uint8Array> {
+			const old = await openOldTestDb(4);
+			await old.exec(`
+				INSERT INTO notes VALUES ('n1', 'Class', 'paste', 'text', 1797807600000, 1500, 1500, NULL);
+				INSERT INTO cards (id, front, back, source, tags, created_at, updated_at) VALUES
+					('c1', 'hola', 'hello', 'Class', '["notes"]', 1500, 1500),
+					('c2', 'gato', 'cat', '', '[]', 1500, 1500);
+				INSERT INTO card_state VALUES
+					('c1', 9000, 1, 5, 0, 1, 0, 3, 0, 2, 2000, 2000),
+					('c2', 9000, 1, 5, 0, 1, 0, 1, 0, 2, 2000, 2000);
+				INSERT INTO card_state_back VALUES ('c1', 9500, 2, 5, 0, 1, 0, 6, 0, 2, 2100, 2100);`);
+			if (onlyOnB)
+				await old.exec(`
+					UPDATE card_state_back SET reps = 7, updated_at = 2500 WHERE card_id = 'c1';
+					INSERT INTO card_state_back VALUES ('c2', 9500, 2, 5, 0, 1, 0, 1, 0, 2, 2500, 2500);`);
+			return old.exportBytes();
+		}
+
+		async function upgraded(drive: ReturnType<typeof fakeDrive>, id: string, bytes: Uint8Array) {
+			const d = await device(drive, id);
+			// What the device had before the update, upgraded in place.
+			await mergeInto(d.db, await openTestDbFromBytes(bytes));
+			d.setNow(3000);
+			return d;
+		}
+
+		it.each([
+			['A first', ['a', 'b', 'a'] as const],
+			['B first', ['b', 'a', 'b'] as const]
+		])('both devices keep all progress and note links, %s', async (_name, order) => {
+			const drive = fakeDrive();
+			await drive.client.create(await v4File());
+			const a = await upgraded(drive, 'A', await v4File());
+			const b = await upgraded(drive, 'B', await v4File(true));
+			for (const who of order) expect(await (who === 'a' ? a : b).engine.sync()).toBe('synced');
+
+			expect(await snapshot(a)).toEqual(await snapshot(b));
+			const reps = (await a.repos.cardState.listAll()).map((s) => [s.card_id, s.side, s.reps]);
+			expect(reps.sort()).toEqual([
+				['c1', 'back', 7],
+				['c1', 'front', 3],
+				['c2', 'back', 1],
+				['c2', 'front', 1]
+			]);
+			expect((await a.repos.cards.listByNote('n1')).map((c) => c.id)).toEqual(['c1']);
+			expect(await a.repos.notes.get('n1')).not.toHaveProperty('class_date');
+
+			// Nothing left to do on either side.
+			const { uploads } = drive.calls;
+			await a.engine.sync();
+			await b.engine.sync();
+			expect(drive.calls.uploads).toBe(uploads);
+		});
+
+		it('a device that has not changed anything uploads the new layout once', async () => {
+			const drive = fakeDrive();
+			await drive.client.create(await v4File());
+			const a = await upgraded(drive, 'A', await v4File());
+			// It had already synced this Drive version, with the digest of the old layout.
+			await a.repos.meta.set('sync_drive_version', String(drive.version));
+			await a.repos.meta.set('sync_digest', 'old layout');
+			await a.engine.sync();
+			await a.engine.sync();
+			expect(drive.calls).toEqual({ downloads: 0, uploads: 1 });
+		});
+	});
+
+	it('merges reviews of the two sides of one card made on different devices', async () => {
+		const { a, b } = await twoDevices();
+		a.setNow(3000);
+		b.setNow(4000);
+		await a.repos.cardState.save(stateFor('c1', 5));
+		await b.repos.cardState.save({ ...stateFor('c1', 8), side: 'back' });
+		for (const d of [a, b, a]) await d.engine.sync();
+		expect(await snapshot(a)).toEqual(await snapshot(b));
+		expect((await a.repos.cardState.get('c1', 'front'))?.reps).toBe(5);
+		expect((await a.repos.cardState.get('c1', 'back'))?.reps).toBe(8);
+	});
+
 	describe('older schema in Drive', () => {
 		it('merges conversations with a remote that predates them', async () => {
 			const drive = fakeDrive();
-			const old = await openTestDb();
-			await createRepos(old, { now: () => 1500 }).cards.create({ front: 'hola', back: 'hi' }, 'c1');
+			const old = await openOldTestDb(2);
 			await old.exec(
-				'DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side; DROP TABLE conversations; DROP TABLE conversation_messages;'
+				"INSERT INTO cards (id, front, back, created_at, updated_at) VALUES ('c1', 'hola', 'hi', 1500, 1500)"
 			);
-			await createRepos(old).meta.set('schema_version', '2');
 			await drive.client.create(await old.exportBytes());
 			const a = await device(drive, 'A');
 			await a.repos.conversations.create({ topic_kind: 'custom', topic_ref: 'x' }, 'cv1');
@@ -576,13 +656,10 @@ describe('sync engine', () => {
 
 		/** A file as written by schema version 1 (no notes tables), holding card c1. */
 		async function v1File(): Promise<Uint8Array> {
-			const old = await openTestDb();
-			const r = createRepos(old, { now: () => 1500 });
-			await r.cards.create({ front: 'hola', back: 'hello' }, 'c1');
+			const old = await openOldTestDb(1);
 			await old.exec(
-				'DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+				"INSERT INTO cards (id, front, back, created_at, updated_at) VALUES ('c1', 'hola', 'hello', 1500, 1500)"
 			);
-			await r.meta.set('schema_version', '1');
 			return old.exportBytes();
 		}
 

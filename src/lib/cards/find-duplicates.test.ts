@@ -123,9 +123,10 @@ describe('mergeDuplicates', () => {
 			tags: ['b', 'a'],
 			example: 'Mi casa.'
 		});
-		await repos.cardState.save({ card_id: keep.id, ...createInitialState(1) });
+		await repos.cardState.save({ card_id: keep.id, side: 'front', ...createInitialState(1) });
 		await repos.cardState.save({
 			card_id: dup.id,
+			side: 'front',
 			...createInitialState(1),
 			state: 2,
 			stability: 12,
@@ -143,13 +144,21 @@ describe('mergeDuplicates', () => {
 		expect(await repos.cards.list()).toMatchObject([
 			{ id: keep.id, front: 'la casa', back: 'house', tags: ['a', 'b'], example: 'Mi casa.' }
 		]);
-		expect(await repos.cardState.get(keep.id)).toMatchObject({ stability: 12, reps: 5, due: 999 });
+		expect(await repos.cardState.get(keep.id, 'front')).toMatchObject({
+			stability: 12,
+			reps: 5,
+			due: 999
+		});
 
 		await undoMerge(db, undo);
 		expect(await repos.cards.get(keep.id)).toMatchObject({ tags: ['a'], example: '' });
 		expect(await repos.cards.get(dup.id)).toMatchObject({ front: 'casa', example: 'Mi casa.' });
-		expect(await repos.cardState.get(keep.id)).toMatchObject({ state: 0, reps: 0, due: 1 });
-		expect(await repos.cardState.get(dup.id)).toMatchObject({ stability: 12, reps: 5 });
+		expect(await repos.cardState.get(keep.id, 'front')).toMatchObject({
+			state: 0,
+			reps: 0,
+			due: 1
+		});
+		expect(await repos.cardState.get(dup.id, 'front')).toMatchObject({ stability: 12, reps: 5 });
 	});
 
 	it('removes nothing when the card to keep is gone', async () => {

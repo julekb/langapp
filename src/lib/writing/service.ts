@@ -33,7 +33,7 @@ export async function deleteAttempt(id: string): Promise<boolean> {
 /** Fronts of cards due now (oldest first), for the exercise to reuse. */
 async function dueWords(now: number): Promise<string[]> {
 	const { cards, cardState } = await getRepos();
-	const due = (await cardState.listDue(now)).slice(0, MAX_DUE_WORDS);
+	const due = (await cardState.listDue(now, 'front')).slice(0, MAX_DUE_WORDS);
 	const found = await Promise.all(due.map((s) => cards.get(s.card_id)));
 	return found.filter((c) => c && !c.deleted_at).map((c) => c!.front);
 }

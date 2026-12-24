@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateJson } from '#lib/ai/index.js';
-import {
-	NOTES_IMPORT_SCHEMA,
-	buildNotesImportMessage,
-	buildNotesImportSystem,
-	formatClassDate
-} from './import';
+import { NOTES_IMPORT_SCHEMA, buildNotesImportMessage, buildNotesImportSystem } from './import';
 
 describe('buildNotesImportSystem', () => {
 	it('names the native and target language and the JSON shape', () => {
@@ -38,11 +33,5 @@ describe('schema', () => {
 		const ok = { title: 't', words: [], topics: [] };
 		expect(() => validateJson(ok, NOTES_IMPORT_SCHEMA)).not.toThrow();
 		expect(() => validateJson({ title: 't', words: [] }, NOTES_IMPORT_SCHEMA)).toThrow();
-	});
-});
-
-describe('class date', () => {
-	it('formats the date of older notes', () => {
-		expect(formatClassDate(new Date(2026, 11, 16).getTime())).toBe('2026-12-16');
 	});
 });

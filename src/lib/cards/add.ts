@@ -48,7 +48,7 @@ export async function addCards(
 			// Strictly increasing, so new cards are introduced in the order given.
 			createdAt = Math.max(time, createdAt + 1);
 			const card = await repos.cards.create(input);
-			await repos.cardState.save({ card_id: card.id, ...createInitialState(time) });
+			await repos.cardState.save({ card_id: card.id, side: 'front', ...createInitialState(time) });
 			result.added.push(card);
 		}
 		return result;
