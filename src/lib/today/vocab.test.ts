@@ -29,6 +29,13 @@ describe('vocabStats', () => {
 		expect(vocabStats(cards, [], NOW).addedThisWeek).toBe(1);
 	});
 
+	it('counts the better known side of a card', () => {
+		const cards = [{ id: 'a', created_at: 0 }];
+		const both = [2, 1].map((state) => ({ card_id: 'a', state }));
+		expect(vocabStats(cards, both, NOW).known).toBe(1);
+		expect(vocabStats(cards, both.reverse(), NOW).known).toBe(1);
+	});
+
 	it('ignores states of deleted cards', () => {
 		const s = vocabStats([], [{ card_id: 'gone', state: 2 }], NOW);
 		expect(s).toMatchObject({ total: 0, known: 0, learning: 0, newCount: 0 });

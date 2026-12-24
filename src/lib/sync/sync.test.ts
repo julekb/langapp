@@ -670,7 +670,9 @@ describe('sync engine', () => {
 			const drive = fakeDrive();
 			const old = await openTestDb();
 			await createRepos(old, { now: () => 1500 }).cards.create({ front: 'hola', back: 'hi' }, 'c1');
-			await old.exec('DROP TABLE conversations; DROP TABLE conversation_messages;');
+			await old.exec(
+				'DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side; DROP TABLE conversations; DROP TABLE conversation_messages;'
+			);
 			await createRepos(old).meta.set('schema_version', '2');
 			await drive.client.create(await old.exportBytes());
 			const a = await device(drive, 'A');
@@ -691,7 +693,7 @@ describe('sync engine', () => {
 			const r = createRepos(old, { now: () => 1500 });
 			await r.cards.create({ front: 'hola', back: 'hello' }, 'c1');
 			await old.exec(
-				'DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+				'DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
 			);
 			await r.meta.set('schema_version', '1');
 			return old.exportBytes();

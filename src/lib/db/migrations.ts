@@ -127,6 +127,27 @@ CREATE TABLE conversation_messages (
 );
 CREATE INDEX conversation_messages_updated_at ON conversation_messages(updated_at);
 CREATE INDEX conversation_messages_conversation ON conversation_messages(conversation_id);
+`,
+	// Version 4: a second schedule per card, for asking the meaning and recalling the word. The
+	// existing `card_state` and logs stay as the schedule for asking the word ('front').
+	`
+CREATE TABLE card_state_back (
+	card_id TEXT PRIMARY KEY,
+	due INTEGER NOT NULL,
+	stability REAL NOT NULL,
+	difficulty REAL NOT NULL,
+	elapsed_days INTEGER NOT NULL,
+	scheduled_days INTEGER NOT NULL,
+	learning_steps INTEGER NOT NULL,
+	reps INTEGER NOT NULL,
+	lapses INTEGER NOT NULL,
+	state INTEGER NOT NULL,
+	last_review INTEGER,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX card_state_back_due ON card_state_back(due);
+
+ALTER TABLE review_logs ADD COLUMN side TEXT NOT NULL DEFAULT 'front';
 `
 ];
 

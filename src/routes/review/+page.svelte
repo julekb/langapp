@@ -13,12 +13,12 @@
 		describeNextDue,
 		gradeItem,
 		loadConfig,
-		loadSession,
-		mixDirections,
+		loadQueues,
 		nextDueAfter,
 		previewFor,
 		undoGrade,
-		type ReviewItem
+		type ReviewItem,
+		type ReviewQueues
 	} from '#lib/review/session.js';
 	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
@@ -66,8 +66,8 @@
 	/** Which side is asked first. Kept as a setting, so the next review starts the same way. */
 	let direction = $state<ReviewDirection>('front');
 	let native = $state('en');
-	/** For Mixed: the cards that ask for the Spanish word. A card keeps its side for the session. */
-	let mixedFlips = new Map<string, boolean>();
+	/** Cards left today per direction. For the direction in use, the queue itself counts. */
+	let counts = $state<Record<ReviewDirection, number>>({ front: 0, back: 0, mixed: 0 });
 
 	// The Edit card sheet.
 	let editing = $state(false);
@@ -87,7 +87,7 @@
 
 	const current = $derived(queue[0] ?? null);
 	/** The meaning is asked and the Spanish word is the answer. */
-	const flipped = $derived(current ? isFlipped(current, direction) : false);
+	const flipped = $derived(current?.side === 'back');
 	const nativeName = $derived(
 		new Intl.DisplayNames(['en'], { type: 'language' }).of(native) ?? native
 	);
@@ -121,9 +121,9 @@
 			direction = config.reviewDirection;
 			native = config.nativeLanguage;
 			lang = config.language;
-			queue = await loadSession(db, Date.now());
-			const flips = mixDirections(queue.length);
-			mixedFlips = new Map(queue.map((q, i) => [q.card.id, flips[i]]));
+			const queues = await loadQueues(createRepos(db), Date.now());
+			queue = queues[direction];
+			setCounts(queues);
 			showCurrent();
 			canSay = recognitionSupported();
 			// Not awaited: voices can load late. The card shows now, Listen is added when one is found.
@@ -138,19 +138,54 @@
 		}
 	}
 
-	function isFlipped(item: ReviewItem, dir: ReviewDirection): boolean {
-		return dir === 'mixed' ? (mixedFlips.get(item.card.id) ?? false) : dir === 'back';
+	const isSame = (a: ReviewItem, b: ReviewItem) => a.card.id === b.card.id && a.side === b.side;
+	const left = (d: ReviewDirection) => (d === direction ? queue.length : counts[d]);
+
+	function setCounts(queues: ReviewQueues) {
+		counts = {
+			front: queues.front.length,
+			back: queues.back.length,
+			mixed: queues.mixed.length
+		};
 	}
 
-	function setDirection(next: ReviewDirection) {
-		if (!db || !current || saving || next === direction) return;
-		const turns = isFlipped(current, next) !== flipped;
-		direction = next;
-		// The card on screen turns around: ask it again, with the answer hidden.
-		if (turns) showCurrent();
-		writeSetting(createRepos(db), 'reviewDirection', next).catch((e) =>
-			logWarn('review', `Could not save the review direction: ${e}`)
-		);
+	/** Cards just graded Again stay in the session, also in the queue of another direction. */
+	const queuesNow = (db: Db) =>
+		loadQueues(createRepos(db), Date.now(), { aheadMs: REQUEUE_WITHIN_MS });
+
+	let changes = 0;
+	/**
+	 * A grade in one direction can change what is left in the others. Runs in the background, so it
+	 * never holds up the next grade; only the newest run counts.
+	 */
+	async function afterChange(db: Db) {
+		const run = ++changes;
+		try {
+			const queues = await queuesNow(db);
+			const due = await nextDueAfter(db, Date.now(), direction);
+			if (run !== changes) return;
+			setCounts(queues);
+			nextText = describeNextDue(due, Date.now());
+		} catch (e) {
+			logWarn('review', `Could not count the cards left: ${e}`);
+		}
+	}
+
+	async function setDirection(next: ReviewDirection) {
+		if (!db || saving || next === direction) return;
+		saving = true;
+		try {
+			await writeSetting(createRepos(db), 'reviewDirection', next);
+			const queues = await queuesNow(db);
+			queue = queues[next];
+			direction = next;
+			showCurrent();
+			void afterChange(db);
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			saving = false;
+		}
 	}
 
 	function resetSpeech(reason: string) {
@@ -236,14 +271,10 @@
 				(result.state.state === CardStateKind.Learning ||
 					result.state.state === CardStateKind.Relearning) &&
 				result.state.due - now <= REQUEUE_WITHIN_MS;
-			queue = comesBack ? [...rest, { card: item.card, state: result.state }] : rest;
+			queue = comesBack ? [...rest, { ...item, state: result.state }] : rest;
 			if (!comesBack) done += 1;
-			if (queue.length === 0) {
-				resetSpeech('review finished');
-				nextText = describeNextDue(await nextDueAfter(db, Date.now()), Date.now());
-			} else {
-				showCurrent();
-			}
+			showCurrent();
+			void afterChange(db);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -260,10 +291,11 @@
 			await undoGrade(db, last.item, last.logId);
 			undoStack.pop();
 			// The card may be waiting further back in the queue (graded Again): move it to the front.
-			queue = [last.item, ...queue.filter((q) => q.card.id !== last.item.card.id)];
+			queue = [last.item, ...queue.filter((q) => !isSame(q, last.item))];
 			done = last.done;
 			showCurrent();
 			revealed = true;
+			void afterChange(db);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -415,17 +447,18 @@
 		{/if}
 	</header>
 
-	{#if current && !loading && !error}
+	{#if !loading && !error}
 		<div class="directions" role="group" aria-label="Review direction">
 			{#each directions as d (d.value)}
 				<button
 					class:selected={direction === d.value}
 					aria-pressed={direction === d.value}
-					aria-label={d.name}
+					aria-label="{d.name}, {left(d.value)} left"
 					onclick={() => setDirection(d.value)}
 					disabled={saving}
 				>
-					{d.label}
+					<span>{d.label}</span>
+					<span class="interval">{left(d.value)}</span>
 				</button>
 			{/each}
 		</div>
@@ -606,6 +639,11 @@
 		border-radius: 13px;
 	}
 	.directions button {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		line-height: 1.2;
 		padding: 0 4px;
 		border-radius: 10px;
 		background: none;

@@ -5,9 +5,9 @@ import { createInitialState, previewIntervals, reviewCard } from '#lib/srs/index
 import {
 	describeNextDue,
 	gradeItem,
-	loadSession,
-	mixDirections,
+	loadQueues,
 	nextDueAfter,
+	todayQueue,
 	undoGrade
 } from './session.js';
 
@@ -27,41 +27,33 @@ beforeEach(async () => {
 	await repos.meta.set('device_id', 'dev-1');
 });
 
-describe('mixDirections', () => {
-	it('gives each pair of cards one of both directions, in random order', () => {
-		const rolls = [0.1, 0.9, 0.2];
-		expect(mixDirections(5, () => rolls.shift()!)).toEqual([true, false, false, true, true]);
-		expect(mixDirections(0)).toEqual([]);
-	});
-});
-
-describe('loadSession', () => {
+describe('todayQueue', () => {
 	it('lists new cards oldest first, with or without stored state', async () => {
 		const b = await addCard('b', 2000);
 		const a = await addCard('a', 1000);
 		await repos.cardState.save({ card_id: a.id, ...createInitialState(1000) });
-		const items = await loadSession(db, NOW);
+		const items = await todayQueue(db, NOW);
 		expect(items.map((i) => i.card.id)).toEqual([a.id, b.id]);
 	});
 
 	it('respects the daily new card limit from settings', async () => {
 		for (let i = 0; i < 5; i++) await addCard(`w${i}`, 1000 + i);
 		await repos.settings.set('newPerDay', 3);
-		expect(await loadSession(db, NOW)).toHaveLength(3);
+		expect(await todayQueue(db, NOW)).toHaveLength(3);
 	});
 
 	it('is empty when nothing is due', async () => {
 		const c = await addCard('x', 1000);
 		const r = reviewCard(createInitialState(1000), 4, NOW);
 		await repos.cardState.save({ card_id: c.id, ...r.state });
-		expect(await loadSession(db, NOW)).toHaveLength(0);
+		expect(await todayQueue(db, NOW)).toHaveLength(0);
 	});
 });
 
 describe('gradeItem', () => {
 	it('saves state and log matching the scheduler output', async () => {
 		const card = await addCard('hola', 1000);
-		const [item] = await loadSession(db, NOW);
+		const [item] = await todayQueue(db, NOW);
 		const result = await gradeItem(db, item, 3, NOW, 4321);
 
 		const expected = reviewCard(item.state, 3, NOW);
@@ -75,7 +67,7 @@ describe('gradeItem', () => {
 
 	it('uses the preview interval as the next due time', async () => {
 		const card = await addCard('hola', 1000);
-		const [item] = await loadSession(db, NOW);
+		const [item] = await todayQueue(db, NOW);
 		const preview = previewIntervals(item.state, NOW);
 		await gradeItem(db, item, 4, NOW, 0);
 		expect((await repos.cardState.get(card.id))!.due).toBe(preview[3].due);
@@ -83,7 +75,7 @@ describe('gradeItem', () => {
 
 	it('rolls back the state when the log cannot be written', async () => {
 		const card = await addCard('hola', 1000);
-		const [item] = await loadSession(db, NOW);
+		const [item] = await todayQueue(db, NOW);
 		await db.exec('DROP TABLE review_logs');
 		await expect(gradeItem(db, item, 3, NOW, 0)).rejects.toThrow();
 		expect(await repos.cardState.get(card.id)).toBeNull();
@@ -92,10 +84,10 @@ describe('gradeItem', () => {
 	it('counts toward the daily new limit', async () => {
 		for (let i = 0; i < 3; i++) await addCard(`w${i}`, 1000 + i);
 		await repos.settings.set('newPerDay', 2);
-		const first = await loadSession(db, NOW);
+		const first = await todayQueue(db, NOW);
 		for (const item of first) await gradeItem(db, item, 3, NOW, 0);
 		// Both new cards were started today; the third must wait for tomorrow.
-		const again = await loadSession(db, NOW + 60_000);
+		const again = await todayQueue(db, NOW + 60_000);
 		expect(again.every((i) => i.card.front !== 'w2')).toBe(true);
 	});
 });
@@ -104,14 +96,14 @@ describe('undoGrade', () => {
 	it('grade, undo and grade again is the same as grading once, with one log', async () => {
 		const card = await addCard('hola', 1000);
 		await repos.cardState.save({ card_id: card.id, ...createInitialState(1000) });
-		const [item] = await loadSession(db, NOW);
+		const [item] = await todayQueue(db, NOW);
 
 		await gradeItem(db, item, 1, NOW, 100, { logId: 'first' });
 		await undoGrade(db, item, 'first');
 		expect(await repos.cardState.get(card.id)).toMatchObject(item.state);
 		expect(await repos.reviewLogs.listByCard(card.id)).toEqual([]);
 
-		const [again] = await loadSession(db, NOW);
+		const [again] = await todayQueue(db, NOW);
 		expect(again).toEqual(item);
 		await gradeItem(db, again, 3, NOW, 100, { logId: 'second' });
 		const once = reviewCard(item.state, 3, NOW);
@@ -123,7 +115,7 @@ describe('undoGrade', () => {
 
 	it('gives the restored state a newer updated_at', async () => {
 		const card = await addCard('hola', 1000);
-		const [item] = await loadSession(db, NOW);
+		const [item] = await todayQueue(db, NOW);
 		await gradeItem(db, item, 4, NOW, 0, { logId: 'x' });
 		await db.run('UPDATE card_state SET updated_at = 5 WHERE card_id = ?', [card.id]);
 		await undoGrade(db, item, 'x');
@@ -133,22 +125,49 @@ describe('undoGrade', () => {
 	it('a card without a state row is new again, and only that log goes', async () => {
 		const a = await addCard('a', 1000);
 		await addCard('b', 2000);
-		const [first, second] = await loadSession(db, NOW);
+		const [first, second] = await todayQueue(db, NOW);
 		await gradeItem(db, first, 4, NOW, 0, { logId: 'a' });
 		await gradeItem(db, second, 4, NOW, 0, { logId: 'b' });
 		await undoGrade(db, first, 'a');
-		expect((await loadSession(db, NOW)).map((i) => i.card.id)).toEqual([a.id]);
+		expect((await todayQueue(db, NOW)).map((i) => i.card.id)).toEqual([a.id]);
 		expect((await repos.cardState.get(a.id))!.reps).toBe(0);
 		expect(await repos.reviewLogs.listBetween(0, NOW + 1)).toMatchObject([{ id: 'b' }]);
 	});
 
 	it('keeps the grade when the log cannot be removed', async () => {
 		const card = await addCard('hola', 1000);
-		const [item] = await loadSession(db, NOW);
+		const [item] = await todayQueue(db, NOW);
 		const result = await gradeItem(db, item, 4, NOW, 0, { logId: 'x' });
 		await db.exec('DROP TABLE review_logs');
 		await expect(undoGrade(db, item, 'x')).rejects.toThrow();
 		expect(await repos.cardState.get(card.id)).toMatchObject(result.state);
+	});
+});
+
+describe('separate schedules', () => {
+	it('a grade in one direction leaves the other schedule alone, and Undo too', async () => {
+		const card = await addCard('hola', 1000);
+		const { back } = await loadQueues(repos, NOW);
+		await gradeItem(db, back[0], 4, NOW, 0, { logId: 'x' });
+		expect(await repos.cardState.get(card.id)).toBeNull();
+		expect((await repos.cardStateBack.get(card.id))!.reps).toBe(1);
+		expect(await repos.reviewLogs.listByCard(card.id)).toMatchObject([{ side: 'back' }]);
+
+		const after = await loadQueues(repos, NOW);
+		expect(after.front).toHaveLength(1);
+		expect(after.back).toHaveLength(0);
+		expect(await nextDueAfter(db, NOW, 'front')).toBeNull();
+		expect(await nextDueAfter(db, NOW, 'back')).toBeGreaterThan(NOW);
+
+		await undoGrade(db, back[0], 'x');
+		expect((await repos.cardStateBack.get(card.id))!.reps).toBe(0);
+		expect(await repos.cardState.get(card.id)).toBeNull();
+	});
+
+	it('todayQueue follows the chosen direction', async () => {
+		await addCard('hola', 1000);
+		await repos.settings.set('reviewDirection', 'back');
+		expect((await todayQueue(db, NOW)).map((i) => i.side)).toEqual(['back']);
 	});
 });
 
