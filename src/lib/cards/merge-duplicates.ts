@@ -13,7 +13,7 @@ export interface MergeChoice {
 export interface MergeUndo {
 	removedIds: string[];
 	/** Kept cards and their scheduling as they were before. */
-	kept: { card: Card; state: CardState | null }[];
+	kept: { card: Card; state: CardState | null; stateBack: CardState | null }[];
 }
 
 /** The state of the card the user knows best; null when none was reviewed. */
@@ -39,7 +39,7 @@ export function bestProgress<T extends Pick<CardState, 'state' | 'stability' | '
  */
 export async function mergeDuplicates(db: SqlRunner, choices: MergeChoice[]): Promise<MergeUndo> {
 	return db.transaction(async (tx) => {
-		const { cards, cardState } = createRepos(tx);
+		const { cards, cardState, cardStateBack } = createRepos(tx);
 		const undo: MergeUndo = { removedIds: [], kept: [] };
 		for (const { keepId, removeIds } of choices) {
 			// A sync may have deleted cards since the search. Never remove the last one of a group.
@@ -51,8 +51,8 @@ export async function mergeDuplicates(db: SqlRunner, choices: MergeChoice[]): Pr
 			if (!others.length) continue;
 
 			const state = await cardState.get(keepId);
-			const states = await Promise.all(others.map((c) => cardState.get(c.id)));
-			undo.kept.push({ card: keep, state });
+			const stateBack = await cardStateBack.get(keepId);
+			undo.kept.push({ card: keep, state, stateBack });
 
 			const all = [keep, ...others];
 			const firstFilled = (field: 'example' | 'pronunciation' | 'part_of_speech') =>
@@ -63,8 +63,12 @@ export async function mergeDuplicates(db: SqlRunner, choices: MergeChoice[]): Pr
 				pronunciation: firstFilled('pronunciation'),
 				part_of_speech: firstFilled('part_of_speech')
 			});
-			const best = bestProgress([state, ...states].filter((s) => s !== null));
-			if (best && best.card_id !== keepId) await cardState.save({ ...best, card_id: keepId });
+			// Each direction has its own progress.
+			for (const store of [cardState, cardStateBack]) {
+				const states = await Promise.all(all.map((c) => store.get(c.id)));
+				const best = bestProgress(states.filter((s) => s !== null));
+				if (best && best.card_id !== keepId) await store.save({ ...best, card_id: keepId });
+			}
 
 			for (const card of others) {
 				if (await cards.softDelete(card.id)) undo.removedIds.push(card.id);
@@ -76,13 +80,14 @@ export async function mergeDuplicates(db: SqlRunner, choices: MergeChoice[]): Pr
 
 export async function undoMerge(db: SqlRunner, undo: MergeUndo, now = Date.now()): Promise<void> {
 	await db.transaction(async (tx) => {
-		const { cards, cardState } = createRepos(tx);
+		const { cards, cardState, cardStateBack } = createRepos(tx);
 		for (const id of undo.removedIds) await cards.restore(id);
-		for (const { card, state } of undo.kept) {
+		for (const { card, state, stateBack } of undo.kept) {
 			const { tags, example, pronunciation, part_of_speech } = card;
 			await cards.update(card.id, { tags, example, pronunciation, part_of_speech });
-			const before: CardStateInput = state ?? { card_id: card.id, ...createInitialState(now) };
-			await cardState.save(before);
+			const fresh: CardStateInput = { card_id: card.id, ...createInitialState(now) };
+			await cardState.save(state ?? fresh);
+			await cardStateBack.save(stateBack ?? fresh);
 		}
 	});
 }

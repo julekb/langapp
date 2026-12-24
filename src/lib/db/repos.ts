@@ -4,6 +4,7 @@ import type {
 	CardInput,
 	CardListOptions,
 	CardPatch,
+	CardSide,
 	CardState,
 	CardStateInput,
 	Note,
@@ -204,9 +205,9 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 		}
 	};
 
-	const cardState = {
+	const stateStore = (table: 'card_state' | 'card_state_back') => ({
 		async get(cardId: string): Promise<CardState | null> {
-			const rows = await db.all<CardState>('SELECT * FROM card_state WHERE card_id = ?', [cardId]);
+			const rows = await db.all<CardState>(`SELECT * FROM ${table} WHERE card_id = ?`, [cardId]);
 			return rows[0] ?? null;
 		},
 
@@ -214,7 +215,7 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 		async save(input: CardStateInput): Promise<CardState> {
 			const updated_at = now();
 			await db.run(
-				`INSERT INTO card_state (card_id, ${CARD_STATE_COLS.join(', ')}, updated_at)
+				`INSERT INTO ${table} (card_id, ${CARD_STATE_COLS.join(', ')}, updated_at)
 				 VALUES (?, ${CARD_STATE_COLS.map(() => '?').join(', ')}, ?)
 				 ON CONFLICT(card_id) DO UPDATE SET
 				 ${[...CARD_STATE_COLS, 'updated_at'].map((c) => `${c} = excluded.${c}`).join(', ')}`,
@@ -229,7 +230,7 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 		 */
 		async listDue(before: number): Promise<CardState[]> {
 			return db.all<CardState>(
-				`SELECT s.* FROM card_state s JOIN cards c ON c.id = s.card_id
+				`SELECT s.* FROM ${table} s JOIN cards c ON c.id = s.card_id
 				 WHERE c.deleted_at IS NULL AND s.due <= ? ORDER BY s.due, s.card_id`,
 				[before]
 			);
@@ -238,11 +239,15 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 		/** States of all live cards. */
 		async listAll(): Promise<CardState[]> {
 			return db.all<CardState>(
-				`SELECT s.* FROM card_state s JOIN cards c ON c.id = s.card_id
+				`SELECT s.* FROM ${table} s JOIN cards c ON c.id = s.card_id
 				 WHERE c.deleted_at IS NULL ORDER BY s.due, s.card_id`
 			);
 		}
-	};
+	});
+	/** The schedule for asking the front (the word). */
+	const cardState = stateStore('card_state');
+	/** The schedule for asking the back (the meaning). A card without a row is new. */
+	const cardStateBack = stateStore('card_state_back');
 
 	const reviewLogs = {
 		/** Append a log. Logs are never updated. */
@@ -250,11 +255,12 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 			const log: ReviewLog = {
 				...input,
 				id: input.id ?? crypto.randomUUID(),
-				device_id: input.device_id ?? (await getDeviceId())
+				device_id: input.device_id ?? (await getDeviceId()),
+				side: input.side ?? 'front'
 			};
 			await db.run(
-				`INSERT INTO review_logs (id, card_id, rating, state, due, stability, difficulty, elapsed_days, last_elapsed_days, scheduled_days, learning_steps, reviewed_at, duration_ms, device_id)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				`INSERT INTO review_logs (id, card_id, rating, state, due, stability, difficulty, elapsed_days, last_elapsed_days, scheduled_days, learning_steps, reviewed_at, duration_ms, device_id, side)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				[
 					log.id,
 					log.card_id,
@@ -269,7 +275,8 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 					log.learning_steps,
 					log.reviewed_at,
 					log.duration_ms,
-					log.device_id
+					log.device_id,
+					log.side
 				]
 			);
 			return log;
@@ -643,6 +650,9 @@ export function createRepos(db: SqlRunner, options: RepoOptions = {}) {
 	return {
 		cards,
 		cardState,
+		cardStateBack,
+		/** The schedule for asking `side`. */
+		stateFor: (side: CardSide) => (side === 'back' ? cardStateBack : cardState),
 		reviewLogs,
 		settings,
 		meta,

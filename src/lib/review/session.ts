@@ -4,14 +4,13 @@
  */
 import {
 	createRepos,
-	type Card,
+	type CardSide,
 	type CardState,
 	type Repos,
 	type SqlRunner
 } from '#lib/db/index.js';
-import { readSettings, type AppSettings } from '#lib/settings/index.js';
+import { readSettings, type AppSettings, type ReviewDirection } from '#lib/settings/index.js';
 import {
-	buildQueue,
 	createInitialState,
 	endOfLocalDay,
 	previewIntervals,
@@ -23,11 +22,9 @@ import {
 	type ReviewResult,
 	type SrsCardState
 } from '#lib/srs/index.js';
+import { buildQueues, type ReviewItem, type ReviewQueues } from './queues.js';
 
-export interface ReviewItem {
-	card: Card;
-	state: SrsCardState;
-}
+export type { ReviewItem, ReviewQueues } from './queues.js';
 
 function toSrs(s: CardState): SrsCardState {
 	return {
@@ -48,22 +45,45 @@ export async function loadConfig(db: SqlRunner): Promise<AppSettings> {
 	return readSettings(createRepos(db));
 }
 
-/**
- * For Mixed: which of `count` cards ask for the word (true) instead of its meaning.
- * Each pair of cards gets one of both in random order, so a session is random but balanced.
- */
-export function mixDirections(count: number, random: () => number = Math.random): boolean[] {
-	const out: boolean[] = [];
-	while (out.length < count) {
-		const first = random() < 0.5;
-		out.push(first, !first);
-	}
-	return out.slice(0, count);
+/** Today's queue for each direction. A side without a state row is new. */
+export async function loadQueues(
+	repos: Repos,
+	now: number,
+	options: { aheadMs?: number } = {}
+): Promise<ReviewQueues> {
+	const [cards, fronts, backs, logs, { newPerDay }] = await Promise.all([
+		repos.cards.list(),
+		repos.cardState.listAll(),
+		repos.cardStateBack.listAll(),
+		repos.reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
+		readSettings(repos)
+	]);
+	// Oldest first, so imported words are introduced in the order they were added.
+	const ordered = [...cards].sort((a, b) => a.created_at - b.created_at);
+	const itemsOf = (side: CardSide, states: CardState[]): ReviewItem[] => {
+		const byCard = new Map(states.map((s) => [s.card_id, s]));
+		return ordered.map((card) => {
+			const s = byCard.get(card.id);
+			return { card, side, state: s ? toSrs(s) : createInitialState(card.created_at) };
+		});
+	};
+	return buildQueues({
+		items: [...itemsOf('front', fronts), ...itemsOf('back', backs)],
+		reviews: logs.map((l) => ({
+			cardId: l.card_id,
+			side: l.side,
+			state: l.state as CardStateKind,
+			reviewedAt: l.reviewed_at
+		})),
+		now,
+		newPerDay,
+		aheadMs: options.aheadMs
+	});
 }
 
 /**
- * Today's queue: learning, then review, then new cards up to the daily limit.
- * A card without a state row is new.
+ * Today's queue for the direction chosen in Review: learning, then review, then new cards up to the
+ * daily limit.
  */
 export async function todayQueue(db: SqlRunner, now: number): Promise<ReviewItem[]> {
 	return todayQueueFrom(createRepos(db), now);
@@ -71,34 +91,12 @@ export async function todayQueue(db: SqlRunner, now: number): Promise<ReviewItem
 
 /** The same queue, for code that already has the stores. */
 export async function todayQueueFrom(repos: Repos, now: number): Promise<ReviewItem[]> {
-	const [cards, states, logs, config] = await Promise.all([
-		repos.cards.list(),
-		repos.cardState.listAll(),
-		repos.reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
+	const [queues, { reviewDirection }] = await Promise.all([
+		loadQueues(repos, now),
 		readSettings(repos)
 	]);
-	const byCard = new Map(states.map((s) => [s.card_id, s]));
-	// Oldest first, so imported words are introduced in the order they were added.
-	const ordered = [...cards].sort((a, b) => a.created_at - b.created_at);
-	const queue = buildQueue(
-		ordered.map((c) => {
-			const s = byCard.get(c.id);
-			return { id: c.id, state: s ? toSrs(s) : createInitialState(c.created_at) };
-		}),
-		now,
-		logs.map((l) => ({
-			cardId: l.card_id,
-			state: l.state as CardStateKind,
-			reviewedAt: l.reviewed_at
-		})),
-		{ newPerDay: config.newPerDay }
-	);
-	const cardById = new Map(cards.map((c) => [c.id, c]));
-	return queue.all.map((q) => ({ card: cardById.get(q.id)!, state: q.state }));
+	return queues[reviewDirection];
 }
-
-/** The name the Review and Today screens use. */
-export const loadSession = todayQueue;
 
 export function previewFor(item: ReviewItem, now: number, retention?: number): IntervalPreview[] {
 	return previewIntervals(item.state, now, { retention });
@@ -120,10 +118,11 @@ export async function gradeItem(
 	await db.transaction(async (tx) => {
 		const repos = createRepos(tx);
 		const deviceId = options.deviceId ?? (await repos.meta.get('device_id')) ?? '';
-		await repos.cardState.save({ card_id: item.card.id, ...result.state });
+		await repos.stateFor(item.side).save({ card_id: item.card.id, ...result.state });
 		await repos.reviewLogs.append({
 			id: options.logId,
 			card_id: item.card.id,
+			side: item.side,
 			...result.log,
 			duration_ms: Math.max(0, Math.round(durationMs)),
 			device_id: deviceId
@@ -139,14 +138,22 @@ export async function gradeItem(
  */
 export async function undoGrade(db: SqlRunner, item: ReviewItem, logId: string): Promise<void> {
 	await db.transaction(async (tx) => {
-		await createRepos(tx).cardState.save({ card_id: item.card.id, ...item.state });
+		await createRepos(tx)
+			.stateFor(item.side)
+			.save({ card_id: item.card.id, ...item.state });
 		await tx.run('DELETE FROM review_logs WHERE id = ?', [logId]);
 	});
 }
 
-/** Earliest due time after `now` among live cards, or null when there is none. */
-export async function nextDueAfter(db: SqlRunner, now: number): Promise<number | null> {
-	const states = await createRepos(db).cardState.listAll();
+/** Earliest due time after `now` in a direction, among live cards, or null when there is none. */
+export async function nextDueAfter(
+	db: SqlRunner,
+	now: number,
+	direction: ReviewDirection = 'front'
+): Promise<number | null> {
+	const repos = createRepos(db);
+	const sides: CardSide[] = direction === 'mixed' ? ['front', 'back'] : [direction];
+	const states = (await Promise.all(sides.map((s) => repos.stateFor(s).listAll()))).flat();
 	const future = states.filter((s) => s.due > now).map((s) => s.due);
 	return future.length ? Math.min(...future) : null;
 }

@@ -360,7 +360,7 @@ test('Edit card changes the card on screen and keeps the place', async ({ page }
 	await expect(page.getByTestId('front')).toHaveText('la cuenta');
 });
 
-test('the direction switch turns cards around and is remembered', async ({ page }) => {
+test('each direction has its own schedule, and the choice is remembered', async ({ page }) => {
 	await seedReview(page);
 	await page.goto('/review');
 	const front = page.getByTestId('front');
@@ -370,10 +370,16 @@ test('the direction switch turns cards around and is remembered', async ({ page 
 	const mixed = page.getByRole('button', { name: 'Mixed' });
 	await expect(front).toHaveText('palabra 1');
 	await expect(toEnglish).toHaveAttribute('aria-pressed', 'true');
+	await expect(toSpanish).toContainText('3');
 
-	// Switching asks the card again, with the answer hidden.
+	// A grade here does not touch the other direction.
 	await page.keyboard.press('Space');
 	await expect(back).toHaveText('word 1');
+	await page.getByRole('button', { name: /Easy/ }).click();
+	await expect(front).toHaveText('palabra 2');
+	await expect(toEnglish).toContainText('2');
+	await expect(toSpanish).toContainText('3');
+
 	await toSpanish.click();
 	await expect(front).toHaveText('word 1');
 	await expect(back).toHaveCount(0);
@@ -383,20 +389,30 @@ test('the direction switch turns cards around and is remembered', async ({ page 
 	await page.getByRole('button', { name: /Easy/ }).click();
 	await expect(front).toHaveText('word 2');
 
+	// Undo reaches the grade given in the other direction.
+	const undo = page.getByRole('button', { name: 'Undo' });
+	await undo.click();
+	await expect(front).toHaveText('word 1');
+	await undo.click();
+	await expect(front).toHaveText('palabra 1');
+	await expect(back).toHaveText('word 1');
+	await page.keyboard.press('4');
+	await expect(front).toHaveText('word 1');
+
 	await page.reload();
 	await expect(toSpanish).toHaveAttribute('aria-pressed', 'true');
-	await expect(front).toHaveText('word 2');
+	await expect(front).toHaveText('word 1');
 
-	// Mixed: the two cards left get one direction each.
+	// Mixed: word 1 was seen today, and the other two start with Spanish.
 	await mixed.click();
-	const seen: string[] = [];
+	await expect(mixed).toContainText('2');
 	for (const n of [2, 3]) {
-		await expect(front).toHaveText(new RegExp(`^(word|palabra) ${n}$`));
-		seen.push((await front.innerText()).split(' ')[0]);
-		await page.getByRole('button', { name: 'Show answer' }).click();
-		await page.getByRole('button', { name: /Easy/ }).click();
+		await expect(front).toHaveText(`palabra ${n}`);
+		await page.keyboard.press('Space');
+		await page.keyboard.press('4');
 	}
-	expect(seen.sort()).toEqual(['palabra', 'word']);
+	// Done here, but the switch still leads to the other direction.
 	await expect(page.getByTestId('finished')).toBeVisible();
-	await expect(mixed).toHaveCount(0);
+	await toSpanish.click();
+	await expect(front).toHaveText('word 1');
 });

@@ -91,7 +91,7 @@ describe('migrations', () => {
 		const fresh = await openTestDb();
 		await fresh.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
 		await fresh.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE card_state_back; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
 		);
 		expect(await migrate(fresh)).toBe(0);
 		expect(await fresh.all('SELECT * FROM cards')).toEqual([]);
@@ -100,7 +100,7 @@ describe('migrations', () => {
 	it('upgrades a version 1 database to add notes, topics and attempts', async () => {
 		const fresh = await openTestDb();
 		await fresh.exec(
-			'DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+			'DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
 		);
 		await fresh.run("UPDATE local_meta SET value = '1' WHERE key = 'schema_version'");
 		const r = createRepos(fresh, { now: () => 1 });
@@ -111,6 +111,21 @@ describe('migrations', () => {
 		expect(await r.topics.list()).toEqual([]);
 		expect(await r.writingAttempts.list()).toEqual([]);
 		expect(await r.meta.get('schema_version')).toBe(String(SCHEMA_VERSION));
+	});
+
+	it('version 4 keeps progress and logs as the front schedule', async () => {
+		const fresh = await openTestDb();
+		await fresh.exec('DROP TABLE card_state_back; ALTER TABLE review_logs DROP COLUMN side;');
+		await fresh.run("UPDATE local_meta SET value = '3' WHERE key = 'schema_version'");
+		await fresh.exec(`
+			INSERT INTO cards (id, front, back, created_at, updated_at) VALUES ('c1', 'a', 'b', 1, 1);
+			INSERT INTO card_state VALUES ('c1', 99, 12.5, 5, 3, 7, 0, 4, 1, 2, 50, 51);
+			INSERT INTO review_logs VALUES ('l1', 'c1', 3, 2, 9, 1, 1, 0, 0, 1, 0, 50, 10, 'd');`);
+		// An older device's file goes through the same upgrade when it is opened for a sync.
+		const r = createRepos(await openTestDbFromBytes(await fresh.exportBytes()));
+		expect(await r.cardState.get('c1')).toMatchObject({ due: 99, stability: 12.5, reps: 4 });
+		expect(await r.cardStateBack.get('c1')).toBeNull();
+		expect(await r.reviewLogs.listByCard('c1')).toMatchObject([{ id: 'l1', side: 'front' }]);
 	});
 
 	it('rolls back a failing migration', async () => {
@@ -502,7 +517,7 @@ describe('export and open from bytes', () => {
 		const old = await openTestDbFromBytes(bytes);
 		await old.run("UPDATE local_meta SET value = '0' WHERE key = 'schema_version'");
 		await old.exec(
-			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
+			'DROP TABLE cards; DROP TABLE card_state; DROP TABLE card_state_back; DROP TABLE review_logs; DROP TABLE settings; DROP TABLE notes; DROP TABLE topics; DROP TABLE writing_attempts; DROP TABLE conversations; DROP TABLE conversation_messages;'
 		);
 		const older = await old.exportBytes();
 		const upgraded = await openTestDbFromBytes(older);

@@ -3,7 +3,7 @@
  * Pure functions plus one loader; no UI code.
  *
  * Stages come from the FSRS state: Known = Review, Learning = Learning or
- * Relearning, New = never reviewed.
+ * Relearning, New = never reviewed. Of the two sides of a card, the better known one counts.
  */
 import { createRepos, type SqlRunner } from '#lib/db/index.js';
 import { CardStateKind } from '#lib/srs/index.js';
@@ -33,7 +33,12 @@ export function vocabStats(
 	states: VocabStateInfo[],
 	now: number
 ): VocabStats {
-	const current = new Map(states.map((s) => [s.card_id, s.state]));
+	const rank = (s: number) => (s === CardStateKind.Review ? 2 : s === CardStateKind.New ? 0 : 1);
+	const current = new Map<string, number>();
+	for (const { card_id, state } of states) {
+		const known = current.get(card_id);
+		if (known === undefined || rank(state) > rank(known)) current.set(card_id, state);
+	}
 
 	let known = 0;
 	let learning = 0;
@@ -54,6 +59,10 @@ export function vocabStats(
 
 export async function loadVocabStats(db: SqlRunner, now: number): Promise<VocabStats> {
 	const repos = createRepos(db);
-	const [cards, states] = await Promise.all([repos.cards.list(), repos.cardState.listAll()]);
-	return vocabStats(cards, states, now);
+	const [cards, fronts, backs] = await Promise.all([
+		repos.cards.list(),
+		repos.cardState.listAll(),
+		repos.cardStateBack.listAll()
+	]);
+	return vocabStats(cards, [...fronts, ...backs], now);
 }

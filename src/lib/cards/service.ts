@@ -6,10 +6,10 @@ import { addCards } from './add';
 
 export interface CardRowData {
 	card: Card;
-	/** Epoch ms when the card is next due, or null when it has no state. */
+	/** Epoch ms when the card is next due in either direction, or null when it has no state. */
 	due: number | null;
 	isNew: boolean;
-	/** Reviewed before and due now: the same rule as the due cards of the review queue. */
+	/** Reviewed before and due now, in either direction: the same rule as the review queues. */
 	isDue: boolean;
 }
 
@@ -53,12 +53,19 @@ export async function listCardRows(
 	tag: string,
 	now = Date.now()
 ): Promise<CardRowData[]> {
-	const { cards, cardState } = await getRepos();
-	const [list, states] = await Promise.all([
+	const { cards, cardState, cardStateBack } = await getRepos();
+	const [list, fronts, backs] = await Promise.all([
 		cards.list({ search: search || undefined, tag: tag || undefined }),
-		cardState.listAll()
+		cardState.listAll(),
+		cardStateBack.listAll()
 	]);
-	const byId = new Map(states.map((s) => [s.card_id, s]));
+	const byId = new Map(fronts.map((s) => [s.card_id, s]));
+	// The side that is due first counts; a side never reviewed does not, once the other one was.
+	for (const back of backs) {
+		const front = byId.get(back.card_id);
+		if (!front || (back.state !== 0 && (front.state === 0 || back.due < front.due)))
+			byId.set(back.card_id, back);
+	}
 	return list.map((card) => {
 		const s = byId.get(card.id);
 		const isNew = !s || s.state === 0;

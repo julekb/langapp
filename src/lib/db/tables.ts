@@ -15,6 +15,7 @@ export interface TableSpec {
 export const DATA_TABLES: TableSpec[] = [
 	{ table: 'cards', key: 'id' },
 	{ table: 'card_state', key: 'card_id' },
+	{ table: 'card_state_back', key: 'card_id' },
 	{ table: 'settings', key: 'key' },
 	{ table: 'notes', key: 'id' },
 	{ table: 'topics', key: 'id' },

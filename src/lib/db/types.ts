@@ -31,8 +31,11 @@ export interface CardListOptions {
 	offset?: number;
 }
 
+/** The side of a card that is asked. Each side has its own schedule. */
+export type CardSide = 'front' | 'back';
+
 /**
- * Scheduling state of one card. Field names follow ts-fsrs v5 `Card`, but
+ * Scheduling state of one side of a card. Field names follow ts-fsrs v5 `Card`, but
  * dates are epoch ms (`due`, `last_review`) so that T3 maps `Date` <-> number.
  */
 export interface CardState {
@@ -70,11 +73,12 @@ export interface ReviewLog {
 	reviewed_at: number;
 	duration_ms: number;
 	device_id: string;
+	side: CardSide;
 }
 
-/** `id` and `device_id` are filled in when missing. */
-export type ReviewLogInput = Omit<ReviewLog, 'id' | 'device_id'> &
-	Partial<Pick<ReviewLog, 'id' | 'device_id'>>;
+/** `id`, `device_id` and `side` ('front') are filled in when missing. */
+export type ReviewLogInput = Omit<ReviewLog, 'id' | 'device_id' | 'side'> &
+	Partial<Pick<ReviewLog, 'id' | 'device_id' | 'side'>>;
 
 export interface Note {
 	id: string;
