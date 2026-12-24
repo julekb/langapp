@@ -14,6 +14,7 @@
 		gradeItem,
 		loadConfig,
 		loadSession,
+		mixDirections,
 		nextDueAfter,
 		previewFor,
 		undoGrade,
@@ -22,7 +23,7 @@
 	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
 	import { logWarn } from '#lib/debug/log.js';
-	import { readSettings } from '#lib/settings/index.js';
+	import { writeSetting, type ReviewDirection } from '#lib/settings/index.js';
 	import {
 		compareSpeech,
 		describeSpeechError,
@@ -62,6 +63,12 @@
 	/** The grades of this session, newest last: what Undo takes back. */
 	let undoStack = $state<{ item: ReviewItem; logId: string; done: number }[]>([]);
 
+	/** Which side is asked first. Kept as a setting, so the next review starts the same way. */
+	let direction = $state<ReviewDirection>('front');
+	let native = $state('en');
+	/** For Mixed: the cards that ask for the Spanish word. A card keeps its side for the session. */
+	let mixedFlips = new Map<string, boolean>();
+
 	// The Edit card sheet.
 	let editing = $state(false);
 	let draft = $state({ front: '', back: '', example: '' });
@@ -79,6 +86,24 @@
 	let listener: ListenHandle | null = null;
 
 	const current = $derived(queue[0] ?? null);
+	/** The meaning is asked and the Spanish word is the answer. */
+	const flipped = $derived(current ? isFlipped(current, direction) : false);
+	const nativeName = $derived(
+		new Intl.DisplayNames(['en'], { type: 'language' }).of(native) ?? native
+	);
+	const directions = $derived<{ value: ReviewDirection; label: string; name: string }[]>([
+		{
+			value: 'front',
+			label: `ES → ${native.toUpperCase()}`,
+			name: `Spanish to ${nativeName}`
+		},
+		{
+			value: 'back',
+			label: `${native.toUpperCase()} → ES`,
+			name: `${nativeName} to Spanish`
+		},
+		{ value: 'mixed', label: 'Mixed', name: 'Mixed' }
+	]);
 	const total = $derived(done + queue.length);
 	const finished = $derived(!loading && !error && queue.length === 0 && done > 0);
 	const empty = $derived(!loading && !error && queue.length === 0 && done === 0);
@@ -91,10 +116,15 @@
 		try {
 			db = await openMainDb();
 			deviceId = await getDeviceId();
-			retention = (await loadConfig(db)).retention;
+			const config = await loadConfig(db);
+			retention = config.retention;
+			direction = config.reviewDirection;
+			native = config.nativeLanguage;
+			lang = config.language;
 			queue = await loadSession(db, Date.now());
+			const flips = mixDirections(queue.length);
+			mixedFlips = new Map(queue.map((q, i) => [q.card.id, flips[i]]));
 			showCurrent();
-			lang = (await readSettings(createRepos(db))).language;
 			canSay = recognitionSupported();
 			// Not awaited: voices can load late. The card shows now, Listen is added when one is found.
 			findVoice(lang).then(
@@ -106,6 +136,21 @@
 		} finally {
 			loading = false;
 		}
+	}
+
+	function isFlipped(item: ReviewItem, dir: ReviewDirection): boolean {
+		return dir === 'mixed' ? (mixedFlips.get(item.card.id) ?? false) : dir === 'back';
+	}
+
+	function setDirection(next: ReviewDirection) {
+		if (!db || !current || saving || next === direction) return;
+		const turns = isFlipped(current, next) !== flipped;
+		direction = next;
+		// The card on screen turns around: ask it again, with the answer hidden.
+		if (turns) showCurrent();
+		writeSetting(createRepos(db), 'reviewDirection', next).catch((e) =>
+			logWarn('review', `Could not save the review direction: ${e}`)
+		);
 	}
 
 	function resetSpeech(reason: string) {
@@ -300,6 +345,45 @@
 
 <svelte:window {onkeydown} />
 
+{#snippet speech()}
+	{#if voice || canSay}
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div class="speech" onclick={(e) => e.stopPropagation()}>
+			<div class="chips">
+				{#if voice}
+					<Chip onclick={play} disabled={speaking}>
+						{speaking ? 'Playing…' : 'Listen'}
+					</Chip>
+				{/if}
+				{#if canSay}
+					<Chip onclick={sayIt} disabled={listening}>
+						{listening ? 'Listening…' : 'Say it'}
+					</Chip>
+				{/if}
+			</div>
+			{#if heard}
+				<p class="heard" data-testid="heard">
+					Heard:
+					{#each heard.result.expected as m, i (i)}
+						<span class:miss={!m.ok} data-ok={m.ok}>{m.word}</span>
+					{/each}
+					{#each heard.result.extra as w, i (i)}
+						<span class="miss extra">{w}</span>
+					{/each}
+				</p>
+				{#if heard.result.exact}
+					<p class="secondary small">Matches.</p>
+				{:else}
+					<p class="secondary small">Marked words were heard differently: “{heard.text}”.</p>
+				{/if}
+			{/if}
+			{#if speechNote}
+				<p class="secondary small" role="status">{speechNote}</p>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 <div class="review">
 	<header>
 		<button class="close" onclick={close} aria-label="Close review">
@@ -331,6 +415,22 @@
 		{/if}
 	</header>
 
+	{#if current && !loading && !error}
+		<div class="directions" role="group" aria-label="Review direction">
+			{#each directions as d (d.value)}
+				<button
+					class:selected={direction === d.value}
+					aria-pressed={direction === d.value}
+					aria-label={d.name}
+					onclick={() => setDirection(d.value)}
+					disabled={saving}
+				>
+					{d.label}
+				</button>
+			{/each}
+		</div>
+	{/if}
+
 	{#if loading}
 		<p class="secondary center">Loading…</p>
 	{:else if error}
@@ -356,51 +456,34 @@
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 		<div class="card" bind:this={cardEl} onclick={reveal}>
 			<div class="content">
-				<div class="word" data-testid="front">{current.card.front}</div>
-				{#if current.card.part_of_speech || current.card.pronunciation}
+				<div class="word" data-testid="front">
+					{flipped ? current.card.back : current.card.front}
+				</div>
+				<!-- The pronunciation would give the Spanish word away. -->
+				{#if current.card.part_of_speech || (current.card.pronunciation && !flipped)}
 					<div class="meta secondary">
-						{[current.card.part_of_speech, current.card.pronunciation].filter(Boolean).join(' · ')}
+						{[current.card.part_of_speech, flipped ? '' : current.card.pronunciation]
+							.filter(Boolean)
+							.join(' · ')}
 					</div>
 				{/if}
-				{#if voice || canSay}
-					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-					<div class="speech" onclick={(e) => e.stopPropagation()}>
-						<div class="chips">
-							{#if voice}
-								<Chip onclick={play} disabled={speaking}>
-									{speaking ? 'Playing…' : 'Listen'}
-								</Chip>
-							{/if}
-							{#if canSay}
-								<Chip onclick={sayIt} disabled={listening}>
-									{listening ? 'Listening…' : 'Say it'}
-								</Chip>
-							{/if}
-						</div>
-						{#if heard}
-							<p class="heard" data-testid="heard">
-								Heard:
-								{#each heard.result.expected as m, i (i)}
-									<span class:miss={!m.ok} data-ok={m.ok}>{m.word}</span>
-								{/each}
-								{#each heard.result.extra as w, i (i)}
-									<span class="miss extra">{w}</span>
-								{/each}
-							</p>
-							{#if heard.result.exact}
-								<p class="secondary small">Matches.</p>
-							{:else}
-								<p class="secondary small">Marked words were heard differently: “{heard.text}”.</p>
-							{/if}
-						{/if}
-						{#if speechNote}
-							<p class="secondary small" role="status">{speechNote}</p>
-						{/if}
+				{#if !revealed}
+					<div class="meta secondary" data-testid="ask">
+						{flipped ? 'How do you say it in Spanish?' : 'What does it mean?'}
 					</div>
 				{/if}
+				{#if !flipped}{@render speech()}{/if}
 				{#if revealed}
 					<div class="answer">
-						<div class="meaning" data-testid="back">{current.card.back}</div>
+						<div class="meaning" class:spanish={flipped} data-testid="back">
+							{flipped ? current.card.front : current.card.back}
+						</div>
+						{#if flipped}
+							{#if current.card.pronunciation}
+								<div class="meta secondary">{current.card.pronunciation}</div>
+							{/if}
+							{@render speech()}
+						{/if}
 						{#if current.card.example}
 							<p class="example secondary" data-testid="example">
 								{#each highlightWord(current.card.example, current.card.front) as part, i (i)}
@@ -512,6 +595,29 @@
 		opacity: 0.6;
 		cursor: default;
 	}
+	.directions {
+		flex: none;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 2px;
+		margin-top: 4px;
+		padding: 3px;
+		background: var(--soft);
+		border-radius: 13px;
+	}
+	.directions button {
+		padding: 0 4px;
+		border-radius: 10px;
+		background: none;
+		color: var(--text-secondary);
+		font-size: 15px;
+		font-weight: 600;
+	}
+	.directions .selected {
+		background: var(--bg);
+		color: var(--text);
+		box-shadow: 0 1px 4px rgb(0 0 0 / 14%);
+	}
 	.sr-only {
 		position: absolute;
 		width: 1px;
@@ -580,6 +686,9 @@
 	.meaning {
 		font-size: 22px;
 		font-weight: 600;
+	}
+	.meaning.spanish {
+		font-size: 28px;
 	}
 	.example,
 	.source {

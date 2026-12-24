@@ -359,3 +359,44 @@ test('Edit card changes the card on screen and keeps the place', async ({ page }
 	await page.goto('/review');
 	await expect(page.getByTestId('front')).toHaveText('la cuenta');
 });
+
+test('the direction switch turns cards around and is remembered', async ({ page }) => {
+	await seedReview(page);
+	await page.goto('/review');
+	const front = page.getByTestId('front');
+	const back = page.getByTestId('back');
+	const toEnglish = page.getByRole('button', { name: 'Spanish to English' });
+	const toSpanish = page.getByRole('button', { name: 'English to Spanish' });
+	const mixed = page.getByRole('button', { name: 'Mixed' });
+	await expect(front).toHaveText('palabra 1');
+	await expect(toEnglish).toHaveAttribute('aria-pressed', 'true');
+
+	// Switching asks the card again, with the answer hidden.
+	await page.keyboard.press('Space');
+	await expect(back).toHaveText('word 1');
+	await toSpanish.click();
+	await expect(front).toHaveText('word 1');
+	await expect(back).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Say it' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Show answer' }).click();
+	await expect(back).toHaveText('palabra 1');
+	await page.getByRole('button', { name: /Easy/ }).click();
+	await expect(front).toHaveText('word 2');
+
+	await page.reload();
+	await expect(toSpanish).toHaveAttribute('aria-pressed', 'true');
+	await expect(front).toHaveText('word 2');
+
+	// Mixed: the two cards left get one direction each.
+	await mixed.click();
+	const seen: string[] = [];
+	for (const n of [2, 3]) {
+		await expect(front).toHaveText(new RegExp(`^(word|palabra) ${n}$`));
+		seen.push((await front.innerText()).split(' ')[0]);
+		await page.getByRole('button', { name: 'Show answer' }).click();
+		await page.getByRole('button', { name: /Easy/ }).click();
+	}
+	expect(seen.sort()).toEqual(['palabra', 'word']);
+	await expect(page.getByTestId('finished')).toBeVisible();
+	await expect(mixed).toHaveCount(0);
+});
