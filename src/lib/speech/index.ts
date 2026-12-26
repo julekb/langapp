@@ -1,5 +1,4 @@
-export { compareSpeech, tokenize, type CompareResult, type WordMatch } from './compare';
-export { findVoice, loadVoices, pickVoice, speak, stopSpeaking } from './synthesis';
+export { findVoice, loadVoices, pickVoice } from './synthesis';
 export {
 	listen,
 	makeListen,
