@@ -1,9 +1,7 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { updateCard } from '#lib/cards/service.js';
-	import Chip from '#lib/components/ui/Chip.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Notice from '#lib/components/ui/Notice.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
@@ -21,19 +19,7 @@
 	} from '#lib/review/session.js';
 	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
-	import { logWarn } from '#lib/debug/log.js';
 	import { writeSetting, type ReviewDirection } from '#lib/settings/index.js';
-	import {
-		compareSpeech,
-		describeSpeechError,
-		findVoice,
-		listen,
-		recognitionSupported,
-		speak,
-		stopSpeaking,
-		type CompareResult,
-		type ListenHandle
-	} from '#lib/speech/index.js';
 	import { CardStateKind, type IntervalPreview, type Rating } from '#lib/srs/index.js';
 
 	/** A card that was just graded Again/Hard and comes back within this time stays in the session. */
@@ -71,17 +57,6 @@
 	let draft = $state({ front: '', back: '', example: '' });
 	let editError = $state('');
 
-	// Listen and Say it. Both are hidden when the browser lacks support.
-	let lang = 'es-ES';
-	let voice = $state<SpeechSynthesisVoice | null>(null);
-	let canSay = $state(false);
-	let speaking = $state(false);
-	let listening = $state(false);
-	let heard = $state<{ text: string; result: CompareResult } | null>(null);
-	let speechNote = $state('');
-	let noteShown = false;
-	let listener: ListenHandle | null = null;
-
 	const current = $derived(queue[0] ?? null);
 	/** The meaning is asked and the Spanish word is the answer. */
 	const flipped = $derived(current?.side === 'back');
@@ -117,15 +92,8 @@
 			retention = config.retention;
 			direction = config.reviewDirection;
 			native = config.nativeLanguage;
-			lang = config.language;
 			queue = (await loadQueues(createRepos(db), Date.now()))[direction];
 			showCurrent();
-			canSay = recognitionSupported();
-			// Not awaited: voices can load late. The card shows now, Listen is added when one is found.
-			findVoice(lang).then(
-				(v) => (voice = v),
-				(e) => logWarn('speech', `No voice for Listen: ${e}`)
-			);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -162,57 +130,7 @@
 		}
 	}
 
-	function resetSpeech(reason: string) {
-		stopSpeaking();
-		listener?.abort(reason);
-		listener = null;
-		speaking = false;
-		listening = false;
-		heard = null;
-	}
-
-	function play() {
-		if (!current || !voice) return;
-		speaking = true;
-		speak(current.card.front, voice, () => (speaking = false));
-	}
-
-	/** Called straight from the tap: iPhone only hears a session started inside it, so no await. */
-	function sayIt() {
-		if (!current || listening) return;
-		const expected = current.card.front;
-		stopSpeaking();
-		speaking = false;
-		heard = null;
-		listening = true;
-		const handle = listen({ lang });
-		listener = handle;
-		void handle.done.then((out) => {
-			// A later card or tap has taken over.
-			if (listener !== handle) return;
-			listener = null;
-			listening = false;
-			if (out.ok) {
-				heard = { text: out.text, result: compareSpeech(expected, out.text, lang) };
-			} else if (out.error !== 'no-speech' && out.error !== 'aborted' && !noteShown) {
-				// Recognition often fails on iPhone Safari; say so once.
-				noteShown = true;
-				speechNote = noteFor(out.error);
-			}
-		});
-	}
-
-	function noteFor(code: string): string {
-		if (code === 'not-allowed' || code === 'service-not-allowed') {
-			return 'Say it needs microphone and speech recognition access.';
-		}
-		// The iOS mute bug has its own fix (restart the app), so say that one in full.
-		if (code === 'muted') return describeSpeechError(code)!;
-		return 'Speech recognition is not working in this browser.';
-	}
-
 	function showCurrent() {
-		resetSpeech('next card');
 		revealed = false;
 		// A long card before this one may have left the area scrolled down.
 		cardEl?.scrollTo(0, 0);
@@ -305,8 +223,6 @@
 				editError = 'This card no longer exists.';
 				return;
 			}
-			// The old word may still be listening, playing or shown as heard.
-			resetSpeech('card edited');
 			for (const q of queue) if (q.card.id === id) q.card = card;
 			// Undo must not bring the old text back.
 			for (const u of undoStack) if (u.item.card.id === id) u.item.card = card;
@@ -344,50 +260,9 @@
 	$effect(() => {
 		start();
 	});
-
-	onDestroy(() => resetSpeech('left review'));
 </script>
 
 <svelte:window {onkeydown} />
-
-{#snippet speech()}
-	{#if voice || canSay}
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div class="speech" onclick={(e) => e.stopPropagation()}>
-			<div class="chips">
-				{#if voice}
-					<Chip onclick={play} disabled={speaking}>
-						{speaking ? 'Playing…' : 'Listen'}
-					</Chip>
-				{/if}
-				{#if canSay}
-					<Chip onclick={sayIt} disabled={listening}>
-						{listening ? 'Listening…' : 'Say it'}
-					</Chip>
-				{/if}
-			</div>
-			{#if heard}
-				<p class="heard" data-testid="heard">
-					Heard:
-					{#each heard.result.expected as m, i (i)}
-						<span class:miss={!m.ok} data-ok={m.ok}>{m.word}</span>
-					{/each}
-					{#each heard.result.extra as w, i (i)}
-						<span class="miss extra">{w}</span>
-					{/each}
-				</p>
-				{#if heard.result.exact}
-					<p class="secondary small">Matches.</p>
-				{:else}
-					<p class="secondary small">Marked words were heard differently: “{heard.text}”.</p>
-				{/if}
-			{/if}
-			{#if speechNote}
-				<p class="secondary small" role="status">{speechNote}</p>
-			{/if}
-		</div>
-	{/if}
-{/snippet}
 
 <div class="review">
 	<header>
@@ -472,22 +347,13 @@
 							.join(' · ')}
 					</div>
 				{/if}
-				{#if !revealed}
-					<div class="meta secondary" data-testid="ask">
-						{flipped ? 'How do you say it in Spanish?' : 'What does it mean?'}
-					</div>
-				{/if}
-				{#if !flipped}{@render speech()}{/if}
 				{#if revealed}
 					<div class="answer">
 						<div class="meaning" class:spanish={flipped} data-testid="back">
 							{flipped ? current.card.front : current.card.back}
 						</div>
-						{#if flipped}
-							{#if current.card.pronunciation}
-								<div class="meta secondary">{current.card.pronunciation}</div>
-							{/if}
-							{@render speech()}
+						{#if flipped && current.card.pronunciation}
+							<div class="meta secondary">{current.card.pronunciation}</div>
 						{/if}
 						{#if current.card.example}
 							<p class="example secondary" data-testid="example">
@@ -657,26 +523,6 @@
 	}
 	.meta {
 		font-size: 15px;
-	}
-	.speech {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 8px;
-		margin-top: 8px;
-		cursor: default;
-	}
-	.heard {
-		margin: 0;
-		font-size: 17px;
-	}
-	.miss {
-		color: var(--danger);
-		text-decoration: underline;
-	}
-	.small {
-		font-size: 14px;
-		margin: 0;
 	}
 	.answer {
 		margin-top: 18px;

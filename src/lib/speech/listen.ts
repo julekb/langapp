@@ -39,7 +39,7 @@ function ctor(): Ctor | null {
 	return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/** False in Firefox and other browsers without recognition: hide the mic and Say it. */
+/** False in Firefox and other browsers without recognition: hide the mic. */
 export function recognitionSupported(): boolean {
 	return ctor() !== null;
 }

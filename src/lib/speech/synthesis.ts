@@ -1,5 +1,4 @@
 /** Text-to-speech through the browser's speechSynthesis. */
-import { audioForSpeaking, audioSpeakingDone } from './audio-session';
 
 function synth(): SpeechSynthesis | null {
 	return typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
@@ -41,31 +40,7 @@ export function loadVoices(timeoutMs = 1500): Promise<SpeechSynthesisVoice[]> {
 	});
 }
 
-/** A voice for `lang`, or null when the browser has none (then hide Listen). */
+/** A voice for `lang`, or null when the browser has none (then replies are not spoken). */
 export async function findVoice(lang: string): Promise<SpeechSynthesisVoice | null> {
 	return pickVoice(await loadVoices(), lang);
-}
-
-export function speak(text: string, voice: SpeechSynthesisVoice, onEnd?: () => void): void {
-	const s = synth();
-	if (!s) return;
-	audioForSpeaking();
-	s.cancel();
-	const u = new SpeechSynthesisUtterance(text);
-	u.voice = voice;
-	u.lang = voice.lang;
-	u.onend = () => {
-		audioSpeakingDone();
-		onEnd?.();
-	};
-	u.onerror = () => {
-		audioSpeakingDone();
-		onEnd?.();
-	};
-	s.speak(u);
-}
-
-export function stopSpeaking(): void {
-	synth()?.cancel();
-	audioSpeakingDone();
 }
