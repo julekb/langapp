@@ -36,7 +36,7 @@ test('settings persist across reloads', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
 
 	const perDay = page.getByLabel('New cards per day');
-	await expect(perDay).toHaveValue('20');
+	await expect(perDay).toHaveValue('10');
 	await perDay.fill('15');
 	await perDay.blur();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();

@@ -197,9 +197,9 @@ describe('buildQueue', () => {
 		expect(buildQueue(cards, NOW, []).all).toEqual([]);
 	});
 
-	it('caps new cards at the daily limit (default 20)', () => {
+	it('caps new cards at the daily limit (default 10)', () => {
 		const cards = Array.from({ length: 30 }, (_, i) => fresh(`n${i}`));
-		expect(buildQueue(cards, NOW, []).new).toHaveLength(20);
+		expect(buildQueue(cards, NOW, []).new).toHaveLength(10);
 		expect(buildQueue(cards, NOW, [], { newPerDay: 5 }).new.map((c) => c.id)).toEqual([
 			'n0',
 			'n1',
