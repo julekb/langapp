@@ -56,7 +56,7 @@ export interface IntervalPreview {
 }
 
 export interface QueueSettings {
-	/** Max new cards per day. Default 20. */
+	/** Max new cards per day. Default 10. */
 	newPerDay?: number;
 }
 

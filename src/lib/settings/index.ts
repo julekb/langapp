@@ -37,7 +37,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	language: 'es-ES',
 	nativeLanguage: 'en',
 	level: 'A1',
-	newPerDay: 20,
+	newPerDay: 10,
 	retention: 0.9,
 	reviewDirection: 'mixed'
 };

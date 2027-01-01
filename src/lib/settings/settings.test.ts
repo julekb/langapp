@@ -26,9 +26,9 @@ describe('sanitize', () => {
 		expect(sanitize('level', 'Z9')).toBe('A1');
 		expect(sanitize('language', 'fr-FR')).toBe('es-ES');
 		expect(sanitize('nativeLanguage', 42)).toBe('en');
-		expect(sanitize('newPerDay', 1.5)).toBe(20);
-		expect(sanitize('newPerDay', 201)).toBe(20);
-		expect(sanitize('newPerDay', '10')).toBe(20);
+		expect(sanitize('newPerDay', 1.5)).toBe(10);
+		expect(sanitize('newPerDay', 201)).toBe(10);
+		expect(sanitize('newPerDay', '15')).toBe(10);
 		expect(sanitize('retention', NaN)).toBe(0.9);
 		expect(sanitize('reviewDirection', 'up')).toBe('mixed');
 	});

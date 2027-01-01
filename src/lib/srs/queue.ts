@@ -6,7 +6,7 @@ import {
 	type TodayReview
 } from './types';
 
-export const DEFAULT_NEW_PER_DAY = 20;
+export const DEFAULT_NEW_PER_DAY = 10;
 
 /** Local midnight at the start of the day containing `now`. */
 export function startOfLocalDay(now: number): number {
