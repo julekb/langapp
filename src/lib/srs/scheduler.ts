@@ -9,22 +9,31 @@ import {
 } from 'ts-fsrs';
 import { formatInterval } from './format';
 import {
+	CardStateKind,
+	Rating,
 	RATINGS,
-	type CardStateKind,
 	type IntervalPreview,
-	type Rating,
 	type ReviewResult,
 	type SchedulerOptions,
 	type SrsCardState
 } from './types';
 
 const DEFAULT_RETENTION = 0.9;
+/** One step, so Good is enough to finish a new or forgotten card until its next date. */
+const STEPS = ['10m'] as const;
+const DAY_MS = 86_400_000;
 const cache = new Map<number, FSRS>();
 
 function getFsrs(retention: number): FSRS {
 	let f = cache.get(retention);
 	if (!f) {
-		f = fsrs(generatorParameters({ request_retention: retention }));
+		f = fsrs(
+			generatorParameters({
+				request_retention: retention,
+				learning_steps: STEPS,
+				relearning_steps: STEPS
+			})
+		);
 		cache.set(retention, f);
 	}
 	return f;
@@ -80,7 +89,16 @@ export function createInitialState(now: number): SrsCardState {
 	return fromFsrsCard(createEmptyCard(new Date(now)));
 }
 
-/** Apply a rating at `now`. Returns the new state and a log row. Does not mutate `state`. */
+const isLearning = (state: CardStateKind) =>
+	state === CardStateKind.Learning || state === CardStateKind.Relearning;
+
+/**
+ * Apply a rating at `now`. Returns the new state and a log row. Does not mutate `state`.
+ *
+ * Again brings a card back in 10 minutes, as often as needed. Hard brings a card being learned back
+ * once; the next Hard sends it to tomorrow. Good and Easy finish it until its next date.
+ * `learning_steps` is 1 while a card waits for its second look after Hard, else 0.
+ */
 export function reviewCard(
 	state: SrsCardState,
 	rating: Rating,
@@ -88,8 +106,23 @@ export function reviewCard(
 	options: SchedulerOptions = {}
 ): ReviewResult {
 	const f = getFsrs(options.retention ?? DEFAULT_RETENTION);
-	const item = f.next(toFsrsCard(state), new Date(now), rating as number as Grade);
-	return { state: fromFsrsCard(item.card), log: fromFsrsLog(item.log) };
+	// FSRS has a single step here, so it always starts from step 0.
+	const card = toFsrsCard({ ...state, learning_steps: 0 });
+	const item = f.next(card, new Date(now), rating as number as Grade);
+	const next = fromFsrsCard(item.card);
+	if (rating === Rating.Hard && isLearning(next.state)) {
+		if (isLearning(state.state) && state.learning_steps > 0) {
+			next.state = CardStateKind.Review;
+			next.scheduled_days = 1;
+			next.due = now + DAY_MS;
+		} else {
+			next.learning_steps = 1;
+		}
+	}
+	return {
+		state: next,
+		log: { ...fromFsrsLog(item.log), learning_steps: state.learning_steps }
+	};
 }
 
 /** Next due time and button label for all four ratings, in order Again, Hard, Good, Easy. */
@@ -98,10 +131,8 @@ export function previewIntervals(
 	now: number,
 	options: SchedulerOptions = {}
 ): IntervalPreview[] {
-	const f = getFsrs(options.retention ?? DEFAULT_RETENTION);
-	const record = f.repeat(toFsrsCard(state), new Date(now));
 	return RATINGS.map((rating) => {
-		const due = record[rating as number as Grade].card.due.getTime();
+		const { due } = reviewCard(state, rating, now, options).state;
 		return { rating, due, label: formatInterval(due, now) };
 	});
 }

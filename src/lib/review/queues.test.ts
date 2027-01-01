@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Card, CardSide } from '#lib/db/index.js';
 import { createInitialState, type CardStateKind } from '#lib/srs/index.js';
-import { buildQueues, mix, type QueuesInput, type ReviewItem } from './queues.js';
+import { buildQueues, mix, shuffleQueue, type QueuesInput, type ReviewItem } from './queues.js';
 
 const NOW = new Date(2026, 11, 18, 10, 0).getTime();
 const DAY = 86_400_000;
@@ -30,6 +30,31 @@ describe('mix', () => {
 			expect(out.filter((x) => x < 10)).toEqual([1, 2, 3]);
 			expect(out.filter((x) => x >= 10)).toEqual([10, 20]);
 		}
+	});
+});
+
+describe('shuffleQueue', () => {
+	it('puts due cards in a random order and keeps later ones at the end', () => {
+		const queue = [
+			item('a', 'front', 1),
+			item('b', 'front', 2),
+			item('c', 'front'),
+			item('soon', 'front', 1, NOW + 1000),
+			item('later', 'front', 1, NOW + 2000)
+		];
+		const orders = new Set<string>();
+		for (let n = 0; n < 200; n++) {
+			const ids = shuffleQueue(queue, NOW).map((i) => i.card.id);
+			expect(ids.slice(3)).toEqual(['soon', 'later']);
+			expect(ids.slice(0, 3).sort()).toEqual(['a', 'b', 'c']);
+			orders.add(
+				shuffleQueue(queue, NOW)
+					.map((i) => i.card.id)
+					.join()
+			);
+		}
+		expect(orders.size).toBe(6);
+		expect(queue[0].card.id).toBe('a');
 	});
 });
 

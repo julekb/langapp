@@ -19,7 +19,7 @@ const DAY = 86_400_000;
 const NOW = new Date(2026, 11, 18, 10, 0, 0).getTime();
 
 function learning(): SrsCardState {
-	return reviewCard(createInitialState(NOW), 3, NOW).state;
+	return reviewCard(createInitialState(NOW), 1, NOW).state;
 }
 function review(): SrsCardState {
 	let s = createInitialState(NOW);
@@ -80,6 +80,49 @@ describe('reviewCard', () => {
 		}
 	}
 
+	describe.each(starts.filter(([name]) => name !== 'review'))('repeats of a %s card', (_, make) => {
+		const grade = (s: SrsCardState, r: Rating) => reviewCard(s, r, s.due).state;
+
+		it('Good finishes it for at least a day', () => {
+			const s = make();
+			const next = grade(s, 3);
+			expect(next.state).toBe(CardStateKind.Review);
+			expect(next.due - s.due).toBeGreaterThanOrEqual(DAY);
+		});
+
+		it('Hard brings it back once, then sends it to tomorrow', () => {
+			const once = grade(make(), 2);
+			expect(once.state).not.toBe(CardStateKind.Review);
+			const twice = grade(once, 2);
+			expect(twice).toMatchObject({
+				state: CardStateKind.Review,
+				due: once.due + DAY,
+				scheduled_days: 1,
+				learning_steps: 0
+			});
+		});
+
+		it('Again always brings it back, and Hard after it repeats once more', () => {
+			let s = grade(make(), 2);
+			for (let i = 0; i < 5; i++) {
+				const next = grade(s, 1);
+				expect(next.state).not.toBe(CardStateKind.Review);
+				expect(next.due - s.due).toBe(10 * MIN);
+				s = next;
+			}
+			s = grade(s, 2);
+			expect(s.state).not.toBe(CardStateKind.Review);
+			expect(grade(s, 2).state).toBe(CardStateKind.Review);
+		});
+	});
+
+	it('a card left after one Good by an older version goes on normally', () => {
+		const old = { ...learning(), learning_steps: 1 };
+		expect(reviewCard(old, 1, old.due).state.due - old.due).toBe(10 * MIN);
+		expect(reviewCard(old, 2, old.due).state.state).toBe(CardStateKind.Review);
+		expect(reviewCard(old, 3, old.due).state.state).toBe(CardStateKind.Review);
+	});
+
 	it('orders intervals Again < Hard <= Good < Easy for a review card', () => {
 		const s = review();
 		const due = RATINGS.map((r) => reviewCard(s, r, s.due).state.due);
@@ -108,8 +151,8 @@ describe('previewIntervals', () => {
 
 	it('shows short steps for a new card', () => {
 		const labels = previewIntervals(createInitialState(NOW), NOW).map((p) => p.label);
-		expect(labels[0]).toBe('1 min');
-		expect(labels[2]).toBe('10 min');
+		expect(labels.slice(0, 2)).toEqual(['10 min', '15 min']);
+		expect(labels[2]).toMatch(/day/);
 	});
 });
 

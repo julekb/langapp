@@ -52,6 +52,20 @@ export function mix<T>(a: T[], b: T[], random: () => number = Math.random): T[] 
 	return out;
 }
 
+/** The queue in a random order. Cards that are not due yet stay at the end, soonest first. */
+export function shuffleQueue(
+	queue: ReviewItem[],
+	now: number,
+	random: () => number = Math.random
+): ReviewItem[] {
+	const due = queue.filter((i) => i.state.due <= now);
+	for (let i = due.length - 1; i > 0; i--) {
+		const j = Math.floor(random() * (i + 1));
+		[due[i], due[j]] = [due[j], due[i]];
+	}
+	return [...due, ...queue.filter((i) => i.state.due > now)];
+}
+
 export function buildQueues(input: QueuesInput): ReviewQueues {
 	const { items, now, aheadMs = 0, random } = input;
 	const limit = input.newPerDay ?? DEFAULT_NEW_PER_DAY;

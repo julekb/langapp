@@ -17,6 +17,7 @@
 		undoGrade,
 		type ReviewItem
 	} from '#lib/review/session.js';
+	import { shuffleQueue } from '#lib/review/queues.js';
 	import { requestSync } from '#lib/sync/index.js';
 	import { createRepos } from '#lib/db/index.js';
 	import { writeSetting, type ReviewDirection } from '#lib/settings/index.js';
@@ -92,7 +93,8 @@
 			retention = config.retention;
 			direction = config.reviewDirection;
 			native = config.nativeLanguage;
-			queue = (await loadQueues(createRepos(db), Date.now()))[direction];
+			const now = Date.now();
+			queue = shuffleQueue((await loadQueues(createRepos(db), now))[direction], now);
 			showCurrent();
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -116,10 +118,11 @@
 		try {
 			await writeSetting(createRepos(db), 'reviewDirection', next);
 			// Cards just graded Again stay in the session.
-			const queues = await loadQueues(createRepos(db), Date.now(), {
+			const now = Date.now();
+			const queues = await loadQueues(createRepos(db), now, {
 				aheadMs: REQUEUE_WITHIN_MS
 			});
-			queue = queues[next];
+			queue = shuffleQueue(queues[next], now);
 			direction = next;
 			showCurrent();
 			await showNextDue(db);

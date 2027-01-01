@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
 
+// Review shuffles the cards. This value leaves them in their original order.
+test.beforeEach(async ({ page }) => {
+	await page.addInitScript(() => {
+		Math.random = () => 0.999;
+	});
+});
+
 test('review a seeded deck to the end', async ({ page }) => {
 	await page.goto('/dev/review');
 	await page.getByRole('button', { name: 'Seed 3 cards' }).click();
@@ -208,4 +215,48 @@ test('each direction has its own schedule, and the choice is remembered', async 
 	await expect(page.getByTestId('finished')).toBeVisible();
 	await toSpanish.click();
 	await expect(front).toHaveText('word 1');
+});
+
+test('Good finishes a new card, Hard shows it once more, Again until it is known', async ({
+	page
+}) => {
+	await seedReview(page);
+	await page.goto('/review');
+	const steps = [
+		['palabra 1', '3'],
+		['palabra 2', '2'],
+		['palabra 3', '1'],
+		['palabra 2', '2'],
+		['palabra 3', '1'],
+		['palabra 3', '3']
+	];
+	for (const [i, [word, key]] of steps.entries()) {
+		await expect(page.getByTestId('front')).toHaveText(word);
+		await expect(page.getByTestId('back')).toHaveCount(0);
+		await page.keyboard.press('Space');
+		if (i === 3) await expect(page.getByRole('button', { name: /Hard/ })).toContainText('1 day');
+		await expect(page.getByRole('button', { name: /Good/ })).toBeEnabled();
+		await page.keyboard.press(key);
+	}
+	await expect(page.getByTestId('finished')).toBeVisible();
+	await expect(page.getByTestId('reviewed-count')).toHaveText('3');
+	await page.goto('/review');
+	await expect(page.getByTestId('empty')).toBeVisible();
+});
+
+test('the order is shuffled each time a review starts', async ({ page }) => {
+	await seedReview(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('front')).toHaveText('palabra 1');
+	// With 0 the first card goes to the end: 2, 3, 1.
+	await page.addInitScript(() => {
+		Math.random = () => 0;
+	});
+	await page.goto('/review');
+	for (const n of [2, 3, 1]) {
+		await expect(page.getByTestId('front')).toHaveText(`palabra ${n}`);
+		await page.keyboard.press('Space');
+		await page.keyboard.press('4');
+	}
+	await expect(page.getByTestId('finished')).toBeVisible();
 });
