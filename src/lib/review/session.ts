@@ -57,11 +57,10 @@ export async function loadQueues(
 		repos.reviewLogs.listBetween(startOfLocalDay(now), endOfLocalDay(now)),
 		readSettings(repos)
 	]);
-	// Oldest first, so imported words are introduced in the order they were added.
-	const ordered = [...cards].sort((a, b) => a.created_at - b.created_at);
 	const itemsOf = (side: CardSide): ReviewItem[] => {
 		const byCard = new Map(states.filter((s) => s.side === side).map((s) => [s.card_id, s]));
-		return ordered.map((card) => {
+		// `cards` is newest first, so the words added last are introduced first.
+		return cards.map((card) => {
 			const s = byCard.get(card.id);
 			return { card, side, state: s ? toSrs(s) : createInitialState(card.created_at) };
 		});

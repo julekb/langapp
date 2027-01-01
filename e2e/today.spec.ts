@@ -19,8 +19,8 @@ test('Today shows the queue count, links to settings, and Reviews done after rev
 
 	await page.goto('/');
 	const next = page.getByTestId('next-up');
-	await expect(next.getByRole('heading', { name: '3 cards to review' })).toBeVisible();
-	await expect(next).toContainText('About 1 min');
+	await expect(next.getByRole('heading', { name: '6 cards to review' })).toBeVisible();
+	await expect(next).toContainText('About 2 min');
 	await expect(page.getByTestId('words-total')).toHaveText('3');
 	await expect(page.getByTestId('words-added')).toHaveText('3');
 	await expect(page.getByTestId('words-new')).toHaveText('3');
@@ -39,7 +39,7 @@ test('Today shows the queue count, links to settings, and Reviews done after rev
 
 	await page.getByRole('link', { name: 'Start review' }).click();
 	await expect(page).toHaveURL(/\/review$/);
-	await reviewAll(page, 3);
+	await reviewAll(page, 6);
 
 	await page.getByRole('link', { name: 'Back to Today' }).click();
 	await expect(next.getByRole('heading', { name: 'Reviews done' })).toBeVisible();

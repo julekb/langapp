@@ -98,7 +98,7 @@
 				]);
 				topics = t;
 				notes = n;
-				dueCount = queue.length;
+				dueCount = new Set(queue.map((i) => i.card.id)).size;
 				open = last;
 				ready = true;
 				if (t.some((x) => x.id === requestedTopic)) sheet = 'grammar';

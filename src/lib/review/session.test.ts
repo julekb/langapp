@@ -25,15 +25,16 @@ beforeEach(async () => {
 	db = await openTestDb();
 	repos = createRepos(db);
 	await repos.meta.set('device_id', 'dev-1');
+	await repos.settings.set('reviewDirection', 'front');
 });
 
 describe('todayQueue', () => {
-	it('lists new cards oldest first, with or without stored state', async () => {
+	it('lists new cards newest first, with or without stored state', async () => {
 		const b = await addCard('b', 2000);
 		const a = await addCard('a', 1000);
 		await repos.cardState.save({ card_id: a.id, side: 'front', ...createInitialState(1000) });
 		const items = await todayQueue(db, NOW);
-		expect(items.map((i) => i.card.id)).toEqual([a.id, b.id]);
+		expect(items.map((i) => i.card.id)).toEqual([b.id, a.id]);
 	});
 
 	it('respects the daily new card limit from settings', async () => {
@@ -82,7 +83,7 @@ describe('gradeItem', () => {
 	});
 
 	it('counts toward the daily new limit', async () => {
-		for (let i = 0; i < 3; i++) await addCard(`w${i}`, 1000 + i);
+		for (let i = 0; i < 3; i++) await addCard(`w${i}`, 1000 - i);
 		await repos.settings.set('newPerDay', 2);
 		const first = await todayQueue(db, NOW);
 		for (const item of first) await gradeItem(db, item, 3, NOW, 0);
@@ -123,8 +124,8 @@ describe('undoGrade', () => {
 	});
 
 	it('a card without a state row is new again, and only that log goes', async () => {
-		const a = await addCard('a', 1000);
-		await addCard('b', 2000);
+		const a = await addCard('a', 2000);
+		await addCard('b', 1000);
 		const [first, second] = await todayQueue(db, NOW);
 		await gradeItem(db, first, 4, NOW, 0, { logId: 'a' });
 		await gradeItem(db, second, 4, NOW, 0, { logId: 'b' });
