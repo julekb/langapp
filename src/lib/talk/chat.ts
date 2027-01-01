@@ -29,7 +29,11 @@ type Word = { front: string; back: string };
 /** The first words of today's review queue, the one Today and Talk count. */
 async function dueWords(repos: Repos, now: number): Promise<Word[]> {
 	const queue = await todayQueueFrom(repos, now);
-	return queue.slice(0, MAX_WORDS).map(({ card }) => ({ front: card.front, back: card.back }));
+	// Mixed can hold both directions of a card: take each word once.
+	const cards = new Map(queue.map(({ card }) => [card.id, card]));
+	return [...cards.values()]
+		.slice(0, MAX_WORDS)
+		.map((card) => ({ front: card.front, back: card.back }));
 }
 
 async function noteWords(repos: Repos, noteId: string): Promise<{ words: Word[]; label: string }> {

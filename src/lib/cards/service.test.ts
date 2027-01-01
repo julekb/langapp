@@ -62,12 +62,14 @@ describe('dueCount', () => {
 	});
 
 	it('uses the New cards per day setting from Settings', async () => {
-		expect(await dueCount(now)).toBe(5);
+		// Mixed asks each new card in both directions.
+		expect(await dueCount(now)).toBe(10);
 		await writeSetting(repos, 'newPerDay', 2);
-		expect(await dueCount(now)).toBe(2);
+		expect(await dueCount(now)).toBe(4);
 	});
 
 	it('matches the review session, with a card without state and the daily new limit', async () => {
+		await writeSetting(repos, 'reviewDirection', 'front');
 		await repos.cards.create({ front: 'no state', back: 'x' });
 		const both = async () => {
 			const session = await todayQueue(db, now);
@@ -77,7 +79,7 @@ describe('dueCount', () => {
 		expect(await both()).toHaveLength(6);
 
 		await writeSetting(repos, 'newPerDay', 3);
-		const [first] = await both();
+		const first = (await both()).find((i) => i.card.front !== 'no state')!;
 		await gradeItem(db, first, 4, now, 0);
 		// One of today's three new cards is used up.
 		expect(await both()).toHaveLength(2);

@@ -17,7 +17,8 @@ it('gives the tutor the words that Today counts, also a card that has no review 
 	const { todayQueueFrom } = await import('../review/session');
 	const now = Date.now();
 	const queue = await todayQueueFrom(repos, now);
-	expect(queue.map((q) => q.card.id)).toEqual([card.id]);
+	// Both directions are due, but the tutor gets the word once.
+	expect(queue.map((q) => q.card.id)).toEqual([card.id, card.id]);
 	const material = await chat.loadTopicMaterial({ kind: 'vocab' }, now);
 	expect(material).toMatchObject({ words: [{ front: 'la mesa', back: 'table' }] });
 	await repos.cards.softDelete(card.id);

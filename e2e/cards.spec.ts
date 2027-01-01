@@ -41,7 +41,7 @@ test('add, edit, search and delete a card; it survives a reload', async ({ page 
 	// Reload keeps it
 	await page.reload();
 	await expect(casa).toBeVisible();
-	await expect(page.getByTestId('review-button')).toHaveText('Review 1 card');
+	await expect(page.getByTestId('review-button')).toHaveText('Review 2 cards');
 	await expect(page.getByLabel('Search cards')).toHaveAttribute('placeholder', 'Search 1 card');
 
 	// The sheet shows the card; Edit opens the form
@@ -83,12 +83,17 @@ test('add, edit, search and delete a card; it survives a reload', async ({ page 
 });
 
 test('filters by Due, New and tag, and keeps them after opening a card', async ({ page }) => {
+	// Newest first, and no shuffle: la casa is asked first.
+	await page.addInitScript(() => {
+		Math.random = () => 0.999;
+	});
 	await page.goto('/cards');
-	await add(page, 'la casa', 'the house', 'sustantivos');
 	await add(page, 'correr', 'to run', 'verbos');
+	await add(page, 'la casa', 'the house', 'sustantivos');
 
 	// Review one card: it gets a later date, so it is neither due nor new.
 	await page.getByTestId('review-button').click();
+	await page.getByRole('button', { name: 'Spanish to English' }).click();
 	await expect(page.getByTestId('progress')).toHaveText('1 of 2');
 	await page.keyboard.press('Space');
 	await expect(page.getByTestId('back')).toBeVisible();

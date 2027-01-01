@@ -7,7 +7,8 @@
 	async function seed() {
 		const { cards, cardState } = await getRepos();
 		const now = Date.now();
-		for (let i = 1; i <= 3; i++) {
+		// New cards are asked newest first, so palabra 1 is added last.
+		for (let i = 3; i >= 1; i--) {
 			const card = await cards.create({
 				front: `palabra ${i}`,
 				back: `word ${i}`,

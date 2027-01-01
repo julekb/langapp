@@ -8,10 +8,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('review a seeded deck to the end', async ({ page }) => {
-	await page.goto('/dev/review');
-	await page.getByRole('button', { name: 'Seed 3 cards' }).click();
-	await expect(page.getByTestId('summary')).toContainText('"cards":3');
-
+	await seedReview(page);
 	await page.goto('/review');
 	await expect(page.getByTestId('progress')).toHaveText('1 of 3');
 	await expect(page.getByTestId('front')).toHaveText('palabra 1');
@@ -53,6 +50,11 @@ async function seedReview(page: import('@playwright/test').Page) {
 	await page.goto('/dev/review');
 	await page.getByRole('button', { name: 'Seed 3 cards' }).click();
 	await expect(page.getByTestId('summary')).toContainText('"cards":3');
+	// One direction, so each card comes once.
+	await page.goto('/review');
+	const toEnglish = page.getByRole('button', { name: 'Spanish to English' });
+	await toEnglish.click();
+	await expect(toEnglish).toHaveAttribute('aria-pressed', 'true');
 }
 
 /** The stored counts, read on the test data page. */
@@ -171,8 +173,6 @@ test('each direction has its own schedule, and the choice is remembered', async 
 	const toSpanish = page.getByRole('button', { name: 'English to Spanish' });
 	const mixed = page.getByRole('button', { name: 'Mixed' });
 	await expect(front).toHaveText('palabra 1');
-	await expect(mixed).toHaveAttribute('aria-pressed', 'true');
-	await toEnglish.click();
 	await expect(toEnglish).toHaveAttribute('aria-pressed', 'true');
 	await expect(front).toHaveText('palabra 1');
 
@@ -204,17 +204,25 @@ test('each direction has its own schedule, and the choice is remembered', async 
 	await expect(toSpanish).toHaveAttribute('aria-pressed', 'true');
 	await expect(front).toHaveText('word 1');
 
-	// Mixed: word 1 was seen today, and the other two start with Spanish.
+	// Mixed: both directions of what is left.
 	await mixed.click();
-	for (const n of [2, 3]) {
-		await expect(front).toHaveText(`palabra ${n}`);
+	for (const word of ['palabra 2', 'palabra 3', 'word 1', 'word 2', 'word 3']) {
+		await expect(front).toHaveText(word);
 		await page.keyboard.press('Space');
 		await page.keyboard.press('4');
 	}
-	// Done here, but the switch still leads to the other direction.
 	await expect(page.getByTestId('finished')).toBeVisible();
 	await toSpanish.click();
-	await expect(front).toHaveText('word 1');
+	await expect(front).toHaveCount(0);
+});
+
+test('Mixed is the default and asks each new card in both directions', async ({ page }) => {
+	await page.goto('/dev/review');
+	await page.getByRole('button', { name: 'Seed 3 cards' }).click();
+	await expect(page.getByTestId('summary')).toContainText('"cards":3');
+	await page.goto('/review');
+	await expect(page.getByRole('button', { name: 'Mixed' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByTestId('progress')).toHaveText('1 of 6');
 });
 
 test('Good finishes a new card, Hard shows it once more, Again until it is known', async ({

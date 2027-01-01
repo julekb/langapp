@@ -5,12 +5,11 @@
 import type { Card, CardSide } from '#lib/db/index.js';
 import type { ReviewDirection } from '#lib/settings/index.js';
 import {
-	buildQueue,
 	CardStateKind,
 	DEFAULT_NEW_PER_DAY,
-	newCardsIntroducedToday,
-	type SrsCardState,
-	type TodayReview
+	endOfLocalDay,
+	startOfLocalDay,
+	type SrsCardState
 } from '#lib/srs/index.js';
 
 export interface ReviewItem {
@@ -28,29 +27,14 @@ export interface QueuesInput {
 	/** Today's reviews. */
 	reviews: { cardId: string; side: CardSide; state: CardStateKind; reviewedAt: number }[];
 	now: number;
-	/** New cards per day, both directions together. */
+	/** New words per day, both directions together. */
 	newPerDay?: number;
 	/** Also take cards being learned that come due within this time, at the end of the queue. */
 	aheadMs?: number;
-	random?: () => number;
 }
-
-const keyOf = (cardId: string, side: CardSide) => `${side} ${cardId}`;
 
 const isLearning = ({ state }: ReviewItem) =>
 	state.state === CardStateKind.Learning || state.state === CardStateKind.Relearning;
-
-/** Mixes two lists at random. Each keeps its own order. */
-export function mix<T>(a: T[], b: T[], random: () => number = Math.random): T[] {
-	const out: T[] = [];
-	let i = 0;
-	let j = 0;
-	while (i < a.length || j < b.length) {
-		const left = a.length - i;
-		out.push(random() * (left + b.length - j) < left ? a[i++] : b[j++]);
-	}
-	return out;
-}
 
 /** The queue in a random order. Cards that are not due yet stay at the end, soonest first. */
 export function shuffleQueue(
@@ -66,72 +50,43 @@ export function shuffleQueue(
 	return [...due, ...queue.filter((i) => i.state.due > now)];
 }
 
+/**
+ * New cards are picked in the order of `items`. The daily limit counts words: a word started today
+ * takes one place, and its other direction is free.
+ */
 export function buildQueues(input: QueuesInput): ReviewQueues {
-	const { items, now, aheadMs = 0, random } = input;
-	const limit = input.newPerDay ?? DEFAULT_NEW_PER_DAY;
-	const byKey = new Map(items.map((i) => [keyOf(i.card.id, i.side), i]));
-	const reviews: TodayReview[] = input.reviews.map((r) => ({
-		cardId: keyOf(r.cardId, r.side),
-		state: r.state,
-		reviewedAt: r.reviewedAt
-	}));
+	const { items, now, aheadMs = 0 } = input;
+	const start = startOfLocalDay(now);
+	const end = endOfLocalDay(now);
+	const startedToday = new Set(
+		input.reviews
+			.filter((r) => r.state === CardStateKind.New && r.reviewedAt >= start && r.reviewedAt < end)
+			.map((r) => r.cardId)
+	);
+	const newLeft = Math.max(0, (input.newPerDay ?? DEFAULT_NEW_PER_DAY) - startedToday.size);
 
-	/** Learning, review and new cards of `from`, plus the learning cards that are due soon. */
-	function plan(from: ReviewItem[], newPerDay: number) {
-		const q = buildQueue(
-			from.map((i) => ({ id: keyOf(i.card.id, i.side), state: i.state })),
-			now,
-			reviews,
-			{ newPerDay }
+	function plan(from: ReviewItem[]): ReviewItem[] {
+		const byDue = (a: ReviewItem, b: ReviewItem) => a.state.due - b.state.due;
+		const isNew = (i: ReviewItem) => i.state.state === CardStateKind.New;
+		const learning = from.filter((i) => isLearning(i) && i.state.due <= now).sort(byDue);
+		const review = from
+			.filter((i) => i.state.state === CardStateKind.Review && i.state.due <= now)
+			.sort(byDue);
+		const waiting = new Set(
+			from.filter((i) => isNew(i) && !startedToday.has(i.card.id)).map((i) => i.card.id)
 		);
-		const get = (list: { id: string }[]) => list.map((c) => byKey.get(c.id)!);
+		const picked = new Set([...startedToday, ...[...waiting].slice(0, newLeft)]);
+		const fresh = from.filter((i) => isNew(i) && picked.has(i.card.id));
 		const soon = from
 			.filter((i) => isLearning(i) && i.state.due > now && i.state.due <= now + aheadMs)
-			.sort((a, b) => a.state.due - b.state.due);
-		return { learning: get(q.learning), review: get(q.review), fresh: get(q.new), soon };
+			.sort(byDue);
+		return [...learning, ...review, ...fresh, ...soon];
 	}
 
-	const side = (s: CardSide) => (i: ReviewItem) => i.side === s;
-	const oneWay = (s: CardSide) => {
-		const q = plan(items.filter(side(s)), limit);
-		return [...q.learning, ...q.review, ...q.fresh, ...q.soon];
+	return {
+		front: plan(items.filter((i) => i.side === 'front')),
+		back: plan(items.filter((i) => i.side === 'back')),
+		// Both directions of every card. Each has its own schedule, so each comes when it is due.
+		mixed: plan(items)
 	};
-
-	function mixed(): ReviewItem[] {
-		const seen = new Set(reviews.map((r) => r.cardId));
-		const other = (i: ReviewItem): CardSide => (i.side === 'front' ? 'back' : 'front');
-		const allowed = items.filter((i) => {
-			if (isLearning(i)) return true;
-			// Seeing one side makes the other easy, so the other one waits until tomorrow.
-			if (seen.has(keyOf(i.card.id, other(i)))) return false;
-			// Recalling a word starts once it is known by sight.
-			return (
-				i.side === 'front' ||
-				i.state.state !== CardStateKind.New ||
-				byKey.get(keyOf(i.card.id, 'front'))?.state.state === CardStateKind.Review
-			);
-		});
-		const q = plan(allowed, Infinity);
-		// One side per card, for the same reason.
-		const taken = new Set<string>();
-		const once = (list: ReviewItem[]) =>
-			list.filter((i) => !taken.has(i.card.id) && taken.add(i.card.id));
-		const learning = once(q.learning);
-		const soon = once(q.soon);
-		const review = once(q.review);
-		const freshAll = once(q.fresh);
-		const newLeft = Math.max(0, limit - newCardsIntroducedToday(reviews, now));
-		const fresh = mix(freshAll.filter(side('front')), freshAll.filter(side('back')), random).slice(
-			0,
-			newLeft
-		);
-		const rest = [...review, ...fresh];
-		return [
-			...learning,
-			...mix(rest.filter(side('front')), rest.filter(side('back')), random),
-			...soon
-		];
-	}
-
-	return { front: oneWay('front'), back: oneWay('back'), mixed: mixed() };
 }
